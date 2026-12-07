@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Build a clean copy of Agent Pepa for GitHub: code only, no secrets, no personal data, no state, no third-party art.
+
+Usage: pepa-export [DEST]          (default ~/pepa-github; DEST is recreated, but only if it was made by this script)
+
+Kept OUT on purpose: secrets/, state/ (chats, logs, usage), storage/, workspace/ (Pepa's private brain and memory),
+private-references/, backups (*.bak*, ui/index.before-*), mockups and the reference frames, ui/brand/xana-logo.png
+(the show's logo: add your own copy locally; the page falls back to its own mark), Pepa's portrait, node_modules.
+Personal values (Telegram id, phone numbers, emails, user names, paths) are replaced and a final scan refuses
+to finish if any remain.
+"""
+import re, shutil, subprocess, sys
+from pathlib import Path
+
+HOME = Path.home()
+SRC = HOME / "pepa"
+DEST = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else HOME / "pepa-github"
+MARK = ".pepa-export"
+
+if DEST.exists():
+    if not (DEST / MARK).exists():
+        sys.exit(f"{DEST} exists and wasn't made by pepa-export: not touching it.")
+    git = DEST / ".git"
+    keep_git = git.exists()
+    if keep_git:
+        shutil.move(str(git), str(DEST.parent / ".pepa-export-git-tmp"))
+    shutil.rmtree(DEST)
+    DEST.mkdir(parents=True)
+    if keep_git:
+        shutil.move(str(DEST.parent / ".pepa-export-git-tmp"), str(git))
+else:
+    DEST.mkdir(parents=True)
+(DEST / MARK).write_text("made by pepa-export; safe to delete\n")
+
+# ---------- what goes in ----------
+FILES = [
+    "bot/pepa.py", "bot/pepa-send", "bot/pepa_schedule.py", "bin/pepa-schedule", "bin/pepa-backup", "bin/pepa-queue", "bin/pepa-feedback-hook",
+    "bin/pepa-browser", "bin/pepa-browser-run.sh", "bin/pepa-call", "bin/pepa-desktop.sh", "bin/pepa-down.sh",
+    "bin/pepa-gui", "bin/pepa-job", "bin/pepa-restart", "bin/pepa-up.sh", "bin/pepa-xstartup", "bin/relink.py",
+    "bin/pepa-export",
+    "whatsapp/bridge.js", "whatsapp/package.json", "whatsapp/package-lock.json", "whatsapp/stt-worker.py",
+    "whatsapp/wa-audio.sh", "whatsapp/wa-prestart.sh", "whatsapp/README.md", "whatsapp/beep.wav",
+    "ui/index.html", "ui/favicon.png",
+]
+DIRS = {"ui/brand": {"xana-logo.png", "purple", "recolor-teal.py"}, "ui/icons": {"old-chili"}}
+
+# ---------- personal values -> placeholders ----------
+import json
+PRIV_FILE = SRC / "secrets" / "export-private.json"   # your personal values -> placeholders (never published)
+PRIV = json.loads(PRIV_FILE.read_text()) if PRIV_FILE.exists() else {"subs": [], "forbid": []}
+SUBS = [(a, b) for a, b in PRIV.get("subs", [])] + [(r"the owner", "OWNER")]
+TEXT = {".py", ".js", ".json", ".sh", ".md", ".html", ".service", ".ps1", ".txt", ""}
+
+
+def clean(text):
+    for a, b in SUBS:
+        text = re.sub(a, b, text)
+    return text
+
+
+def put(rel, data):
+    out = DEST / rel
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        out.write_bytes(data)
+    else:
+        out.write_text(data)
+
+
+for rel in FILES:
+    src = SRC / rel
+    if not src.exists():
+        print("missing (skipped):", rel)
+        continue
+    if src.suffix in TEXT and not rel.endswith(".wav"):
+        t = clean(src.read_text(errors="replace"))
+        if rel == "whatsapp/stt-worker.py":
+            t = re.sub(r"^#!.*\n", "#!/usr/bin/env python3\n", t, count=1)  # needs faster-whisper in that Python
+        put(rel, t)
+        shutil.copymode(src, DEST / rel)
+    else:
+        put(rel, src.read_bytes())
+
+for d, skip in DIRS.items():
+    for f in sorted((SRC / d).rglob("*")):
+        if f.is_dir() or any(part in skip for part in f.relative_to(SRC / d).parts):
+            continue
+        put(str(f.relative_to(SRC)), f.read_bytes())
+
+# Pepa's portrait stays private: a neutral placeholder (her emblem on dark) under the same name
+try:
+    subprocess.run(["convert", "-size", "256x256", "xc:#0f2328", str(SRC / "ui/brand/emblem-160.png"),
+                    "-gravity", "center", "-composite", str(DEST / "ui/pepa.jpg")], check=True)
+except Exception:
+    shutil.copy2(SRC / "ui/brand/emblem-160.png", DEST / "ui/pepa.jpg")
+
+# systemd units (as templates)
+units = HOME / ".config/systemd/user"
+for u in ("pepa.service", "pepa-wa.service", "pepa-browser.service", "pepa-backup.service", "pepa-backup.timer"):
+    if (units / u).exists():
+        t = clean((units / u).read_text()).replace("~/", "%h/").replace("=~", "=%h")
+        t = t.replace("Environment=HOME=%h\n", "")
+        put("systemd/" + u, t)
+
+# Windows launcher (only if C: is mounted)
+ps1 = Path(PRIV.get("windows_launcher", "/nonexistent"))
+if ps1.exists():
+    t = ps1.read_bytes().decode("utf-8", "replace")
+    t = re.sub(r"bash -l /home/[^/]+/pepa/bin/", "bash -l pepa/bin/", t)
+    put("windows/AgentPepa.ps1", clean(t))
+elif (DEST / ".git").is_dir():  # C: not mounted right now: keep the copy that was published last time
+    r = subprocess.run(["git", "-C", str(DEST), "show", "HEAD:windows/AgentPepa.ps1"], capture_output=True)
+    if r.returncode == 0:
+        (DEST / "windows").mkdir(parents=True, exist_ok=True)
+        (DEST / "windows/AgentPepa.ps1").write_bytes(r.stdout)  # byte for byte (CRLF line ends)
+
+# workspace template: Pepa's operating manual without the private parts
+cm = (SRC / "workspace/CLAUDE.md").read_text()
+for word in PRIV.get("drop_lines", []):  # private side-projects named in the manual
+    cm = re.sub(r"This is the owner's \*\*personal\*\* assistant:.*?explicitly asks\.\n", "", cm, flags=re.S) if word else cm
+cm = re.sub(r" \([A-Za-z0-9._%+-]+@gmail\.com\)", "", cm)
+cm = re.sub(r"- Hardware:.*\n", "- Hardware: describe your GPU / RAM here so Pepa can plan heavy jobs.\n", cm)
+cm = re.sub(r"\bOwner\b", "OWNER", clean(cm))
+put("workspace-template/CLAUDE.md", "<!-- Copy this folder to ~/pepa/workspace and replace OWNER with your name. -->\n" + cm)
+templates = {
+    "IDENTITY.md": "# Identity\n\nName, pronouns, look and personality of your agent.\n",
+    "SOUL.md": "# Soul\n\nHow she talks, what she cares about, her boundaries.\n",
+    "USER.md": "# About OWNER\n\nWho you are, your language(s), how you like answers, quiet hours.\n",
+    "MEMORY.md": "# Memory\n\nDurable facts and decisions. Pepa curates this file herself.\n",
+    "TOOLS.md": "# Programs\n\nManaged from the Skills & Tools page.\n",
+}
+for name, body in templates.items():
+    put("workspace-template/" + name, body)
+mr = SRC / "workspace/MODEL_ROUTING.md"
+if mr.exists():
+    put("workspace-template/MODEL_ROUTING.md", re.sub(r"\bOwner\b", "OWNER", clean(mr.read_text())))
+
+put(".gitignore", """# Agent Pepa: never commit runtime data or secrets
+.pepa-export
+secrets/
+state/
+storage/
+workspace/
+private-references/
+android/
+node_modules/
+__pycache__/
+*.pyc
+*.bak*
+ui/index.before-*.html
+ui/mockup/
+ui/brand/xana-logo.png
+""")
+
+README = (SRC / "docs" / "README.md").read_text()  # the public README (search-friendly, with screenshots)
+for f in sorted((SRC / "docs").rglob("*")):  # screenshots + social preview; docs/README.md becomes the root README
+    if f.is_file() and f.name != "README.md":
+        put(str(f.relative_to(SRC)), f.read_bytes())
+put("README.md", README)
+
+# ---------- leak scan ----------
+BAD = [
+    (r"\b\d{10,15}\b", "long number (phone / id)"), (r"[A-Za-z0-9._%+-]+@(gmail|yahoo|hotmail|outlook)\.com", "email"),
+    (r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b", "Telegram bot token"), (r"sk-ant-[A-Za-z0-9-]{10,}", "Anthropic key"),
+    (r"\bsk-[A-Za-z0-9]{20,}", "API key"), (r"AIza[0-9A-Za-z_-]{30,}", "Google API key"), (r"gh[pousr]_[A-Za-z0-9]{30,}", "GitHub token"),
+    (r"-----BEGIN [A-Z ]*PRIVATE KEY-----", "private key"),
+] + [(pat, "personal value from secrets/export-private.json") for pat in PRIV.get("forbid", [])]
+ALLOW = {"2166136261", "1274126177", "16777619"}  # FNV hash constants in the page
+problems = []
+for f in DEST.rglob("*"):
+    if f.is_dir() or ".git" in f.parts or f.suffix in {".png", ".ico", ".wav", ".jpg", ".webp"}:
+        continue
+    text = f.read_text(errors="replace")
+    for pat, what in BAD:
+        for m in re.finditer(pat, text):
+            if m.group(0) in ALLOW or (what == "long number (phone / id)" and f.name == "package-lock.json"):
+                continue
+            problems.append(f"{f.relative_to(DEST)}: {what}: {m.group(0)[:40]}")
+if problems:
+    print("LEAK SCAN FAILED — fix these before publishing:")
+    print("\n".join(sorted(set(problems))[:80]))
+    sys.exit(2)
+n = sum(1 for f in DEST.rglob("*") if f.is_file() and ".git" not in f.parts)
+print(f"clean copy ready: {DEST} ({n} files). Leak scan passed.")

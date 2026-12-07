@@ -1,0 +1,3 @@
+#!/bin/bash
+# pepa-screen: read the phone screen as a numbered list (pepa-do look). --shot adds a screenshot with the numbers drawn on.
+exec "$(dirname "$0")/pepa-do" look "$@"

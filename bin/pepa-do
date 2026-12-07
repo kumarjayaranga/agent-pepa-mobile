@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""pepa-do: Pepa's hands on the phone. One command = act, wait, look again, say what changed.
+
+  pepa-do look [--shot] [--all] [--find TEXT]   read the screen as a numbered list (same as pepa-screen)
+  pepa-do tap 5            tap element [5] from the last look     pepa-do tap 360,1200   tap a point
+  pepa-do tap "Send"       tap the thing with those words on it (no look needed first; also works for long / type)
+  pepa-do long 5           long-press [5]
+  pepa-do type 5 "text"    tap box [5], then type (Sinhala, emoji: fine)   --clear empties the box first
+  pepa-do type "text"      type into the box that already has the cursor
+  pepa-do scroll down [5]  scroll the screen (or inside list [5]): down / up / left / right
+  pepa-do swipe 100,800 600,800 [ms]
+  pepa-do enter | back | home | recents | wake
+  pepa-do open whatsapp    open an app by name or package
+  pepa-do link URL         open a link
+  pepa-do wait 3           wait 3 s, then look again
+  Add --shot to any command for a screenshot (to look at with your eyes). No screenshot is taken otherwise.
+
+FAST EYES: when the owner has turned on "Agent Pepa: fast eyes and hands" (Settings > Accessibility), the app itself
+knows what is on screen and taps / types directly: a step takes well under a second and nothing is dumped or
+photographed. When it is off, pepa-do falls back to the slow way (uiautomator dump, 3-5 s a step) by itself.
+Never switch that setting on yourself: it is the owner's to turn on.
+
+Every action prints the new screen and whether it changed. "DID NOT CHANGE" means the action may not have
+worked: look at the list, don't repeat blindly. It never retries on its own.
+
+Red lines built in: nothing happens while the phone is locked; password boxes are never typed into or read;
+banking and payment apps are never opened, read or touched.
+
+Ideas borrowed (patterns, no code copied) from open-source phone agents: numbered elements + snapshot id and
+"input sent is not input accepted" (sauravtom/phone-use, MIT), clickable filter + near-duplicate removal and
+numbered marks on screenshots (TencentQQGYLab/AppAgent, MIT), act-then-check loop (droidrun/mobilerun, MIT).
+Shell: $PEPA_SH (default "rish -c"); for testing from a PC: PEPA_SH="adb shell".
+"""
+import base64, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
+import socket
+import urllib.error, urllib.request
+import xml.etree.ElementTree as ET
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+SH = shlex.split(os.environ.get("PEPA_SH", "rish -c"))
+DEV = "/sdcard/pepa"                       # phone-side working folder
+ON_PHONE = os.path.isdir("/sdcard")        # inside Pepa's Ubuntu the phone storage is mounted
+HOME_PEPA = os.path.expanduser("~/pepa")
+LOCAL = os.path.join(HOME_PEPA, "tmp") if os.path.isdir(HOME_PEPA) else os.path.join(tempfile.gettempdir(), "pepa-do")
+os.makedirs(LOCAL, exist_ok=True)
+SNAP = os.path.join(LOCAL, "phone-screen.json")   # last look: numbers -> elements
+TRAIL = os.path.join(LOCAL, "phone-log.json")     # what she did, for the Control Room chat
+SHOT = os.path.join(LOCAL, "phone-screen.png")    # latest screenshot (the chat shows it)
+MARKED = os.path.join(LOCAL, "phone-marked.png")
+MAX_LINES = 70
+STALE_S = 120
+
+APPS = {"whatsapp": "com.whatsapp", "whatsapp business": "com.whatsapp.w4b", "wa business": "com.whatsapp.w4b",
+        "gmail": "com.google.android.gm", "email": "com.google.android.gm", "mail": "com.google.android.gm",
+        "messages": "com.google.android.apps.messaging", "sms": "com.google.android.apps.messaging",
+        "chrome": "com.android.chrome", "browser": "com.android.chrome", "settings": "com.android.settings",
+        "facebook": "com.facebook.katana", "messenger": "com.facebook.orca", "tiktok": "com.zhiliaoapp.musically",
+        "youtube": "com.google.android.youtube", "maps": "com.google.android.apps.maps",
+        "photos": "com.google.android.apps.photos", "gallery": "com.google.android.apps.photos",
+        "phone": "com.google.android.dialer", "dialer": "com.google.android.dialer",
+        "contacts": "com.google.android.contacts", "clock": "com.google.android.deskclock",
+        "calculator": "com.google.android.calculator", "calendar": "com.google.android.calendar",
+        "files": "com.google.android.documentsui", "play store": "com.android.vending",
+        "camera": "com.motorola.camera3", "shizuku": "moe.shizuku.privileged.api", "telegram": "org.telegram.messenger",
+        "instagram": "com.instagram.android", "agent pepa": "app.agentpepa", "pepa": "app.agentpepa"}
+NAMES = {v: k.title() for k, v in reversed(list(APPS.items()))}
+NAMES.update({"com.android.systemui": "System UI", "com.motorola.launcher3": "Home screen",
+              "com.google.android.apps.nexuslauncher": "Home screen", "app.agentpepa": "Agent Pepa"})
+MONEY_WORDS = {"sampath", "hnb", "nsb", "boc", "peoplesbank", "seylan", "ndb", "dfcc", "frimi", "genie", "ezcash", "mcash",
+               "paypal", "binance", "coinbase", "revolut", "wise", "combank", "lankapay", "upay", "paisa", "crypto"}
+
+
+def is_money(name):
+    """Banking / payment / wallet apps (by package or app name): Pepa never opens, reads or touches them."""
+    for seg in re.split(r"[.\s_-]+", (name or "").lower()):
+        if seg and ("bank" in seg or "wallet" in seg or seg.startswith("pay") or seg.endswith("pay") or seg in MONEY_WORDS):
+            return True
+    return False
+WAIT = {"tap": 1.2, "long": 1.2, "type": 0.7, "scroll": 0.9, "swipe": 0.9, "enter": 1.0, "back": 0.9,
+        "home": 1.0, "recents": 1.0, "wake": 0.8, "open": 2.6, "link": 2.6, "look": 0}
+
+
+def die(msg, code=1):
+    print(msg)
+    sys.exit(code)
+
+
+def sh(cmd, timeout=40):
+    try:
+        r = subprocess.run(SH + [cmd], capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        die("The phone didn't answer in time (Shizuku busy?). Try once more; if it repeats, tell the owner.")
+    except FileNotFoundError:
+        die(f"Can't run {SH[0]}: is this Pepa's Ubuntu? (set PEPA_SH for tests)")
+    out = (r.stdout or "") + (r.stderr or "")
+    if "Shizuku" in out and ("not running" in out or "isn't running" in out or "not available" in out):
+        die("Shizuku isn't running. Ask the owner to open the Shizuku app and press Start.")
+    return out
+
+
+def q(s):
+    return shlex.quote(s)
+
+
+# ---------------------------------------------------------------- fast eyes (the app's accessibility service)
+EYES_URL = os.environ.get("PEPA_EYES", "")          # "off" = never use them; empty = find them on this phone
+EYES_TRY = [EYES_URL] if EYES_URL else ["http://[::1]:8791", "http://127.0.0.1:8791"]   # Android's "loopback" is ::1 on this phone
+SECRETS = os.path.join(HOME_PEPA, "secrets") if os.path.isdir(HOME_PEPA) else LOCAL   # never under ~/pepa/tmp: the chat can serve that
+EYES_TOKEN = os.path.join(SECRETS, "eyes-token")
+EYES_NONE = os.path.join(LOCAL, "eyes-none")       # "this app has no fast eyes" (old app): don't ask again for 10 min
+EYES = {"state": "none"}                           # on / off / none, for the hint at the end
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def eyes_token(refresh=False):
+    if not refresh:
+        try:
+            t = open(EYES_TOKEN).read().strip()
+            if t:
+                return t
+        except OSError:
+            pass
+        try:
+            if time.time() - os.path.getmtime(EYES_NONE) < 600:
+                return None
+        except OSError:
+            pass
+    out = sh("am broadcast -n app.agentpepa/.CmdReceiver -a app.agentpepa.EYES 2>&1", timeout=20)
+    m = re.search(r'data="([^"|]+)\|(on|off)"', out)
+    if not m:
+        open(EYES_NONE, "w").close()
+        return None
+    os.makedirs(SECRETS, exist_ok=True)
+    fd = os.open(EYES_TOKEN, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.write(fd, m.group(1).encode())
+    os.close(fd)
+    return m.group(1)
+
+
+def eyes_base():
+    """Where the service listens, or None when nothing answers there (off, or the app isn't running). Sends nothing."""
+    if "base" not in EYES:
+        EYES["base"] = None
+        for u in EYES_TRY:
+            m = re.match(r"https?://(\[[^\]]+\]|[^:/]+)(?::(\d+))?", u)
+            if not m:
+                continue
+            try:
+                socket.create_connection((m.group(1).strip("[]"), int(m.group(2) or 80)), timeout=1.5).close()
+                EYES["base"] = u
+                break
+            except OSError:
+                continue
+    return EYES["base"]
+
+
+def eyes(op, **kw):
+    """Ask the fast-eyes service. Its answer (a dict), or None when it's off or not there: nothing was done then."""
+    if EYES_URL == "off":
+        return None
+    base = eyes_base()
+    if not base:
+        EYES["state"] = "off"
+        return None
+    body = json.dumps(dict(op=op, **kw)).encode()
+    tok = eyes_token()
+    for attempt in range(2):
+        if not tok:
+            return None
+        req = urllib.request.Request(base + "/do", data=body, headers={"X-Pepa-Token": tok, "Content-Type": "application/json"})
+        try:
+            with HTTP.open(req, timeout=25) as r:
+                EYES["state"] = "on"
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 403 and attempt == 0:
+                tok = eyes_token(refresh=True)   # the app was reinstalled: new secret
+                continue
+            return None
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, ConnectionRefusedError):
+                EYES["state"] = "off"            # not turned on (or just restarting): nothing was sent
+                return None
+            if op == "look":
+                return None
+            die("The fast eyes didn't answer after the action was sent: it may or may not have happened. "
+                "Run `pepa-screen` and look before doing anything else.", 4)
+        except OSError:
+            if op == "look":
+                return None
+            die("The fast eyes didn't answer after the action was sent: it may or may not have happened. "
+                "Run `pepa-screen` and look before doing anything else.", 4)
+    return None
+
+
+# ---------------------------------------------------------------- reading the screen
+OBSERVE = (f"rm -f {DEV}/ui.xml; uiautomator dump {DEV}/ui.xml >/dev/null 2>&1; "
+           "echo \"@@W $(dumpsys window | grep -E 'mCurrentFocus|isKeyguardShowing' | tr '\\n' ' ')\"; "
+           "echo \"@@I $(dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*')\"; "
+           "echo \"@@P $(dumpsys power | grep -m1 -o 'mWakefulness=[A-Za-z]*')\"")
+LOCKCHK = "dumpsys window | grep -q 'isKeyguardShowing=true'"
+
+
+def bounds(s):
+    v = [int(x) for x in re.findall(r"-?\d+", s or "")]
+    return v if len(v) == 4 else [0, 0, 0, 0]
+
+
+def short_id(rid):
+    return rid.split("/")[-1] if rid else ""
+
+
+def parse(xml_text, top_pkg):
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return [], (720, 1612)
+    first = root.find("node")
+    W, H = (bounds(first.get("bounds"))[2:] if first is not None else [720, 1612]) or [720, 1612]
+    W, H = W or 720, H or 1612
+    els = []
+
+    def interactive(n):
+        cls = n.get("class", "")
+        return (n.get("clickable") == "true" or n.get("long-clickable") == "true" or n.get("checkable") == "true"
+                or "EditText" in cls or "AutoComplete" in cls or n.get("scrollable") == "true")
+
+    def walk(n, owner):
+        if n.get("package") == "com.android.systemui" and top_pkg != "com.android.systemui":
+            return
+        b = bounds(n.get("bounds"))
+        visible = b[2] > b[0] and b[3] > b[1] and b[2] > 0 and b[3] > 0 and b[0] < W and b[1] < H
+        txt, desc = (n.get("text") or "").strip(), (n.get("content-desc") or "").strip()
+        own = txt or desc
+        if n.get("password") == "true":
+            own = "•••• password box (the owner types this himself)"
+        me = owner
+        if visible and interactive(n):
+            cls = n.get("class", "")
+            kind = ("box" if "EditText" in cls or "AutoComplete" in cls else "list" if n.get("scrollable") == "true" and n.get("clickable") != "true"
+                    else "switch" if n.get("checkable") == "true" else "button")
+            area = (b[2] - b[0]) * (b[3] - b[1])
+            e = {"kind": kind, "parts": [own] if own else [], "id": short_id(n.get("resource-id")), "b": b,
+                 "cls": cls.split(".")[-1], "pw": n.get("password") == "true",
+                 "flags": [f for f, on in (("on" if n.get("checked") == "true" else "off", n.get("checkable") == "true"),
+                                           ("selected", n.get("selected") == "true"),
+                                           ("cursor here", n.get("focused") == "true" and kind == "box")) if on],
+                 "big": area > 0.6 * W * H}
+            els.append(e)
+            me = e if kind != "list" else owner   # lists don't swallow their rows' text
+        elif visible and own:
+            if owner is not None and len(owner["parts"]) < 3 and own not in owner["parts"]:
+                owner["parts"].append(own)    # a row's texts become the row's label
+            elif owner is None or own not in owner["parts"]:
+                els.append({"kind": "text", "parts": [own], "id": short_id(n.get("resource-id")), "b": b,
+                            "cls": n.get("class", "").split(".")[-1], "flags": [], "big": False, "pw": False})
+        for c in n.findall("node"):
+            walk(c, me)
+
+    for c in root.findall("node"):
+        walk(c, None)
+
+    out, seen = [], []
+    for e in els:
+        if e["big"] and not e["parts"] and e["kind"] in ("button", "text"):
+            continue  # full-screen wrapper with nothing to say
+        x, y = (e["b"][0] + e["b"][2]) // 2, (e["b"][1] + e["b"][3]) // 2
+        label = " · ".join(p.replace("\n", " ") for p in e["parts"])[:110]
+        if any(abs(x - sx) < 14 and abs(y - sy) < 14 and (sl == label or not label) for sx, sy, sl in seen):
+            continue  # near-duplicate (AppAgent-style)
+        seen.append((x, y, label))
+        out.append({"n": len(out) + 1, "kind": e["kind"], "label": label, "id": e["id"], "cls": e["cls"],
+                    "x": x, "y": y, "b": e["b"], "flags": e["flags"], "pw": e["pw"]})
+    return out, (W, H)
+
+
+def look(shot=False):
+    r = eyes("look")
+    if r is not None:
+        return save(build(r), shot, grab=True)
+    cmd = OBSERVE + (f"; screencap -p {DEV}/screen.png" if shot else "")
+    return finish_look(sh(f"mkdir -p {DEV}; " + cmd), shot)
+
+
+def snap_of(pkg, act, kb, locked, asleep, els, size, src):
+    if is_money(pkg):
+        els = []
+    sig = hashlib.sha1(json.dumps([(e["kind"], e["label"], e["id"], e["b"]) for e in els]).encode()).hexdigest()[:6]
+    return {"id": sig, "t": time.time(), "pkg": pkg, "act": act, "kb": kb, "locked": locked, "asleep": asleep,
+            "size": list(size), "els": els, "src": src}
+
+
+def build(r):
+    """A snapshot from the fast eyes' answer."""
+    pkg = r.get("pkg") or ""
+    els, size = parse(r.get("xml") or "", pkg) if r.get("xml") else ([], (720, 1612))
+    return snap_of(pkg, r.get("act") or "", "shown" if r.get("kb") else "hidden", bool(r.get("locked")),
+                   bool(r.get("asleep")), els, size, "eyes")
+
+
+def save(snap, shot=False, grab=False):
+    if shot and not snap["locked"] and not is_money(snap["pkg"]):
+        if grab:
+            sh(f"mkdir -p {DEV}; screencap -p {DEV}/screen.png")
+        if ON_PHONE and os.path.exists(f"{DEV}/screen.png"):
+            shutil.copyfile(f"{DEV}/screen.png", SHOT)
+        else:
+            subprocess.run(SH[:-1] + ["exec-out", f"cat {DEV}/screen.png"] if SH[-1] == "shell" else SH + [f"cat {DEV}/screen.png"],
+                           stdout=open(SHOT, "wb"), timeout=30)
+        snap["shot"] = SHOT
+    json.dump(snap, open(SNAP, "w", encoding="utf-8"), ensure_ascii=False)
+    return snap
+
+
+def finish_look(meta, shot):
+    w = re.search(r"@@W (.*)", meta)
+    wl = w.group(1) if w else ""
+    locked = "isKeyguardShowing=true" in wl
+    m = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([^}/ ]+)(?:/([^} ]+))?", wl)
+    pkg, act = (m.group(1), m.group(2) or "") if m else ("", "")
+    if pkg in ("NotificationShade", "StatusBar"):
+        pkg = "com.android.systemui"
+    kb = "shown" if "mInputShown=true" in meta else "hidden"
+    asleep = "mWakefulness=Asleep" in meta or "mWakefulness=Dozing" in meta
+    def read_xml():
+        if ON_PHONE:
+            try:
+                return open(f"{DEV}/ui.xml", encoding="utf-8", errors="replace").read()
+            except OSError:
+                return ""
+        return sh(f"cat {DEV}/ui.xml 2>/dev/null")
+    els, size = parse(read_xml(), pkg)
+    if not els and not asleep:   # the dump comes back empty now and then (animations, page loading): one more try
+        sh(f"sleep 0.7; rm -f {DEV}/ui.xml; uiautomator dump {DEV}/ui.xml >/dev/null 2>&1")
+        els, size = parse(read_xml(), pkg)
+    return save(snap_of(pkg, act, kb, locked, asleep, els, size, "dump"), shot)
+
+
+def app_name(pkg):
+    return NAMES.get(pkg) or (pkg.split(".")[-1].title() if pkg else "?")
+
+
+def show(snap, everything=False, find=None):
+    if snap["locked"]:
+        print("PHONE IS LOCKED. Don't act: ask the owner to unlock it himself (never unlock it yourself).")
+    if is_money(snap["pkg"]):
+        print("A banking or payment app is on screen: Pepa doesn't read or touch it. `pepa-do home` to leave it, and tell the owner.")
+    if snap["asleep"]:
+        print("Screen is off. `pepa-do wake` turns it on (if it's locked, ask the owner).")
+    act = snap["act"].split(".")[-1] if snap["act"] else ""
+    print(f"SCREEN {snap['id']} · {app_name(snap['pkg'])} ({snap['pkg']}{'/' + act if act else ''}) · keyboard {snap['kb']}")
+    els = snap["els"]
+    if find:
+        f = find.lower()
+        els = [e for e in els if f in e["label"].lower() or f in e["id"].lower()]
+    if not snap["els"]:
+        print("  (no elements: a picture, game, video or a screen being drawn. Use --shot and look at the image)")
+    for e in (els if everything or find else els[:MAX_LINES]):
+        lab = f'"{e["label"]}"' if e["label"] else f"(no label, {e['cls']})"
+        fl = f" [{', '.join(e['flags'])}]" if e["flags"] else ""
+        idp = f" #{e['id']}" if e["id"] and e["id"] not in e["label"] else ""
+        print(f"[{e['n']}] {e['kind']:<6} {lab}{fl}{idp} @{e['x']},{e['y']}")
+    if not (everything or find) and len(els) > MAX_LINES:
+        print(f"… {len(els) - MAX_LINES} more below: `pepa-do look --all` or `--find TEXT`")
+    if snap.get("marked"):
+        print(f"Screenshot with numbers: {snap['marked']}  (read it to see the screen)")
+    elif snap.get("shot"):
+        print(f"Screenshot: {snap['shot']}")
+
+
+def mark(snap):
+    """Draw the element numbers on the screenshot (set-of-mark). Needs Pillow; skipped quietly without it."""
+    try:
+        from PIL import Image, ImageDraw
+    except Exception:
+        return
+    try:
+        im = Image.open(SHOT).convert("RGB")
+        d = ImageDraw.Draw(im)
+        for e in snap["els"]:
+            if e["kind"] == "text":
+                continue
+            b = e["b"]
+            d.rectangle(b, outline=(111, 214, 238), width=3)
+            tag = str(e["n"])
+            tw = 9 * len(tag) + 8
+            d.rectangle([b[0], b[1], b[0] + tw, b[1] + 20], fill=(255, 170, 40))
+            d.text((b[0] + 4, b[1] + 3), tag, fill=(0, 0, 0))
+        im.save(MARKED)
+        snap["marked"] = MARKED
+        json.dump(snap, open(SNAP, "w", encoding="utf-8"), ensure_ascii=False)
+    except Exception as ex:
+        print(f"(couldn't draw numbers: {ex})")
+
+
+# ---------------------------------------------------------------- acting
+def last_snap():
+    try:
+        return json.load(open(SNAP, encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def element(arg, snap):
+    m = re.fullmatch(r"(\d+)(?:@([0-9a-f]{6}))?", arg)
+    if not m:
+        return None
+    if not snap:
+        die("No screen read yet: run `pepa-screen` first, then use its numbers.", 3)
+    if m.group(2) and m.group(2) != snap["id"]:
+        die(f"Those numbers are from screen {m.group(2)}, but the last look was {snap['id']}. Run `pepa-screen` again.", 3)
+    age = time.time() - snap["t"]
+    if age > STALE_S:
+        die(f"The last screen read is {int(age)} s old: the screen may have changed. Run `pepa-screen` again.", 3)
+    n = int(m.group(1))
+    for e in snap["els"]:
+        if e["n"] == n:
+            return e
+    die(f"There's no [{n}] on screen {snap['id']} (it has 1-{len(snap['els'])}).", 3)
+
+
+def point(arg, snap):
+    m = re.fullmatch(r"(\d+),(\d+)", arg or "")
+    if m:
+        return int(m.group(1)), int(m.group(2)), f"point {arg}"
+    e = element(arg, snap)
+    if e is None:
+        die(f"'{arg}' isn't an element number or x,y.", 3)
+    return e["x"], e["y"], f"[{e['n']}] \"{e['label'] or e['cls']}\"", e
+
+
+def find_label(els, text):
+    """Elements whose label (or #id) matches the words: exact first, then starts-with, then contains."""
+    needle = text.lower().lstrip("#").strip()
+    tiers = [[], [], []]
+    for e in els:
+        lab, parts = e["label"].lower(), [x.strip() for x in e["label"].lower().split(" · ")]
+        if needle in (lab, e["id"].lower()) or needle in parts:
+            tiers[0].append(e)
+        elif lab.startswith(needle) or any(x.startswith(needle) for x in parts):
+            tiers[1].append(e)
+        elif needle in lab:
+            tiers[2].append(e)
+    for t in tiers:
+        if t:
+            return [e for e in t if e["kind"] != "text"] or t
+    return []
+
+
+def target(arg, snap, fresh):
+    """What to touch: a number from the last look, x,y, or the words on the button. -> (x, y, what, element or None)"""
+    m = re.fullmatch(r"(\d+),(\d+)", arg or "")
+    if m:
+        return int(m.group(1)), int(m.group(2)), f"point {arg}", None
+    if re.fullmatch(r"\d+(@[0-9a-f]{6})?", arg or ""):
+        e = element(arg, snap)
+        if fresh is not None and fresh["id"] != snap["id"]:   # the screen moved on since she looked: is [N] still the same thing?
+            f = next((x for x in fresh["els"] if x["n"] == e["n"]), None)
+            if not f or (f["label"], f["kind"]) != (e["label"], e["kind"]):
+                save(fresh)
+                print(f"The screen changed since your last look, so [{e['n']}] may be something else now. Nothing was done. The screen now:")
+                show(fresh)
+                sys.exit(3)
+            e = f
+        return e["x"], e["y"], f"[{e['n']}] \"{e['label'] or e['cls']}\"", e
+    src = fresh if fresh is not None else (snap if snap and time.time() - snap["t"] < STALE_S else None)
+    if src is None:
+        die("No fresh screen read to find that on: run `pepa-screen` first.", 3)
+    hits = find_label(src["els"], arg)
+    if len(hits) == 1 or (hits and len({(h["label"], h["kind"]) for h in hits}) > 1 and hits[0]["label"].lower() == arg.lower()
+                          and sum(h["label"].lower() == arg.lower() for h in hits) == 1):
+        e = next((h for h in hits if h["label"].lower() == arg.lower()), hits[0])
+        return e["x"], e["y"], f"\"{e['label'] or e['cls']}\"", e
+    if fresh is not None:
+        save(fresh)
+    if not hits:
+        print(f"Nothing on screen matches \"{arg}\". Nothing was done. The screen now:")
+        show(src)
+        sys.exit(3)
+    print(f"{len(hits)} things match \"{arg}\". Nothing was done. Say more of the label, or use its number:")
+    for e in hits[:8]:
+        print(f"[{e['n']}] {e['kind']:<6} \"{e['label']}\" @{e['x']},{e['y']}")
+    sys.exit(3)
+
+
+def type_cmd(text):
+    if re.fullmatch(r"[A-Za-z0-9 .,!?@:/_=+-]*", text) and "%s" not in text and text:
+        return "input text " + q(text.replace(" ", "%s")), None
+    b = base64.b64encode(text.encode("utf-8")).decode()
+    return ("r=$(am broadcast -n app.agentpepa/.CmdReceiver -a app.agentpepa.TYPE --es b64 " + b + " 2>&1); "
+            "case \"$r\" in *result=1*) input keyevent 279;; *) echo @@TYPEFAIL;; esac"), "clipboard"
+
+
+def trail(text, snap):
+    try:
+        log = json.load(open(TRAIL, encoding="utf-8"))
+    except Exception:
+        log = []
+    log.append({"t": time.time(), "text": text, "app": app_name(snap.get("pkg", "")), "screen": snap.get("id"),
+                "shot": bool(snap.get("shot"))})
+    json.dump(log[-40:], open(TRAIL, "w", encoding="utf-8"), ensure_ascii=False)
+
+
+def fast(verb, cmd, ops, wait, probe, want=None):
+    """Do the action through the fast eyes. Returns the new snapshot (with "_before": the screen id just before)."""
+    if probe.get("err") in ("locked", "asleep") and verb != "wake":
+        die(LOCKED_MSG if probe.get("locked") else "The screen is off: did nothing. `pepa-do wake` first (if it's locked, ask the owner).", 2)
+    start = build(probe)
+    if is_money(start["pkg"]) and verb not in ("back", "home", "wake", "wait"):
+        die("A banking or payment app is on screen: Pepa doesn't touch it. Only `pepa-do home` / `back`. Tell the owner.", 3)
+    r, by_shell = None, False
+
+    def shell(c):
+        out = sh(f"if {LOCKCHK}; then echo @@LOCKED; else {c}; fi") if verb != "wake" else sh(c)
+        if "@@LOCKED" in out:
+            die(LOCKED_MSG, 2)
+        if "@@TYPEFAIL" in out:
+            print("TYPING FAILED: the Agent Pepa app didn't take the text (is it installed and running?).")
+
+    if ops is None:                      # wake, open, link, wait: no fast version, one shell call
+        if verb == "wake":
+            shell(cmd)
+        elif verb != "wait":
+            if "@@NOAPP" in sh(cmd):     # the probe just said "unlocked and awake": no second lock check in the shell
+                die(f"No app with that name is installed ({want}). Nothing was opened. "
+                    "`pepa-do open` takes an app name or its package (rish -c 'pm list packages NAME' finds it).", 3)
+        if want:                         # open: go on as soon as that app is in front (up to 4 s), not after a fixed sleep
+            end = time.time() + 4.0
+            while time.time() < end:
+                time.sleep(0.2)
+                g = eyes("look")
+                if g is None or g.get("pkg") == want or g.get("err"):
+                    break
+        else:
+            time.sleep(wait)
+        by_shell = True
+    else:
+        for i, (req, slow_cmd) in enumerate(ops):
+            r = eyes(**req)
+            if r is None:
+                if i == 0:               # it went away before anything was sent: do the whole thing the slow way
+                    shell("; ".join(c for _, c in ops))
+                    time.sleep(wait)
+                    by_shell = True
+                    break
+                die("The fast eyes stopped answering part-way. Run `pepa-screen` and look before doing anything else.", 4)
+            if r.get("ok"):
+                continue
+            err = r.get("err") or "?"
+            if err in ("locked", "asleep"):
+                die(LOCKED_MSG, 2)
+            if err == "money":
+                die("A banking or payment app is on screen: Pepa doesn't touch it. Only `pepa-do home` / `back`. Tell the owner.", 3)
+            if err == "password":
+                die("That's a password box. Never type passwords, PINs or codes: the owner does that himself.", 3)
+            shell("; ".join(c for _, c in ops[i:]))   # this app didn't take it the fast way (not done): the slow way for the rest
+            time.sleep(min(wait, 1.0))
+            by_shell = True
+            break
+    if by_shell or r is None:
+        r = eyes("wait", min=200, max=2500)
+        if r is None:                    # eyes gone: one slow read
+            s = finish_look(sh(f"mkdir -p {DEV}; " + OBSERVE), False)
+            s["_before"] = None
+            return s
+    s = build(r)
+    s["_before"] = start["id"]
+    return s
+
+
+def slow_hint(s):
+    if s.get("src") == "dump" and EYES["state"] == "off":
+        print("(Slow way used: fast eyes are off. The owner can turn them on himself: Settings > Accessibility > "
+              "Agent Pepa: fast eyes and hands. Tell him once; never switch it on yourself.)")
+
+
+LOCKED_MSG = "PHONE IS LOCKED: did nothing. Ask the owner to unlock it himself (never unlock it yourself)."
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.split("\nIdeas borrowed")[0])
+        return
+    if os.path.exists(os.path.join(os.environ.get("PEPA_STATE") or os.path.join(HOME_PEPA, "state"), "power-off")):
+        die("Pepa is shut down (the power key on her page). Nothing on the phone is read or touched until the owner presses START.", 5)
+    flags = {a for a in argv if a.startswith("--")}
+    find = None
+    if "--find" in argv:
+        i = argv.index("--find")
+        find = argv[i + 1] if i + 1 < len(argv) else ""
+        argv = argv[:i] + argv[i + 2:]
+    args = [a for a in argv if not a.startswith("--")]
+    verb, rest = args[0].lower(), args[1:]
+    shot = "--shot" in flags or os.environ.get("PEPA_LIVE_SHOT", "0") == "1" and verb != "look"
+    snap = last_snap()
+
+    if verb in ("look", "screen", "see"):
+        s = look(shot="--shot" in flags)
+        if "--shot" in flags and s.get("shot"):
+            mark(s)
+        show(s, "--all" in flags, find)
+        trail("Looked at the screen", s)
+        slow_hint(s)
+        return
+
+    probe = eyes("look")           # fast eyes: where things are right now (None when they're off)
+    fresh = build(probe) if probe is not None and not probe.get("err") else None
+    did, cmd, ops, want = "", "", None, None   # ops: the same action for the fast eyes, as [(request, slow command), ...]
+    if fresh is None and snap and is_money(snap.get("pkg")) and verb not in ("back", "home", "wake", "wait"):
+        die("A banking or payment app is on screen: Pepa doesn't touch it. Only `pepa-do home` / `back`. Tell the owner.", 3)
+    if verb in ("tap", "long"):
+        if not rest:
+            die(f"pepa-do {verb} N   (N from pepa-screen) or x,y", 3)
+        p = target(rest[0], snap, fresh)
+        x, y, what = p[0], p[1], p[2]
+        cmd = f"input tap {x} {y}" if verb == "tap" else f"input swipe {x} {y} {x} {y} 900"
+        ops = [(dict(op=verb, x=x, y=y), cmd)]
+        did = ("Tapped " if verb == "tap" else "Long-pressed ") + what
+    elif verb == "type":
+        if not rest:
+            die('pepa-do type [N] "text"', 3)
+        pre, text, ops = "", rest[-1], []
+        if len(rest) >= 2:
+            p = target(rest[0], snap, fresh)
+            if p[3] and p[3].get("pw"):
+                die("That's a password box. Never type passwords, PINs or codes: the owner does that himself.", 3)
+            pre = f"input tap {p[0]} {p[1]}; sleep 0.6; "
+            ops.append((dict(op="tap", x=p[0], y=p[1], min=250, max=900), f"input tap {p[0]} {p[1]}; sleep 0.6"))
+            did = f"Typed into {p[2]}: "
+        else:
+            if snap and any(e.get("pw") and "cursor here" in e["flags"] for e in snap["els"]):
+                die("The cursor is in a password box. Never type passwords, PINs or codes: the owner does that himself.", 3)
+            did = "Typed: "
+        labels = " ".join(e["label"] for e in (snap or {}).get("els", []))
+        if re.fullmatch(r"\s*\d{4,8}\s*", text) and re.search(r"\b(otp|one[- ]time|verification|verify|security code|pin)\b", labels, re.I):
+            die("That looks like a verification code on a code screen. Never type OTP or PIN codes.", 3)
+        clear = "input keycombination 113 29; input keyevent 67; " if "--clear" in flags else ""
+        tc, how = type_cmd(text)
+        cmd = pre + clear + tc
+        ops.append((dict(op="text", text=text, clear="--clear" in flags, min=150, max=1200), clear + tc))
+        did += f"\"{text[:80]}\"" + (" (pasted)" if how else "")
+    elif verb == "scroll":
+        d = (rest[0] if rest else "down").lower()
+        if d not in ("down", "up", "left", "right"):
+            die("pepa-do scroll down|up|left|right [N]", 3)
+        W, H = (snap or {}).get("size", [720, 1612])
+        if len(rest) > 1:
+            e = element(rest[1], snap)
+            if e is None:
+                die(f"'{rest[1]}' isn't an element number: pepa-do scroll {d} [N]", 3)
+            b = e["b"]
+        else:
+            b = [0, int(H * .18), W, int(H * .85)]
+        cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+        dx, dy = (b[2] - b[0]) * 0.32, (b[3] - b[1]) * 0.32
+        x1, y1, x2, y2 = {"down": (cx, cy + dy, cx, cy - dy), "up": (cx, cy - dy, cx, cy + dy),
+                          "left": (cx + dx, cy, cx - dx, cy), "right": (cx - dx, cy, cx + dx, cy)}[d]
+        cmd = f"input swipe {int(x1)} {int(y1)} {int(x2)} {int(y2)} 350"
+        ops = [(dict(op="swipe", x1=int(x1), y1=int(y1), x2=int(x2), y2=int(y2), ms=350, min=400, max=1600), cmd)]
+        did = f"Scrolled {d}" + (f" in [{rest[1]}]" if len(rest) > 1 else "")
+    elif verb == "swipe":
+        if len(rest) < 2:
+            die("pepa-do swipe x1,y1 x2,y2 [ms]", 3)
+        a, b2 = target(rest[0], snap, fresh), target(rest[1], snap, fresh)
+        ms = int(rest[2]) if len(rest) > 2 and rest[2].isdigit() else 350
+        cmd = f"input swipe {a[0]} {a[1]} {b2[0]} {b2[1]} {ms}"
+        ops = [(dict(op="swipe", x1=a[0], y1=a[1], x2=b2[0], y2=b2[1], ms=ms, min=400, max=1600), cmd)]
+        did = f"Swiped {rest[0]} → {rest[1]}"
+    elif verb in ("enter", "back", "home", "recents", "wake"):
+        key = {"enter": "KEYCODE_ENTER", "back": "KEYCODE_BACK", "home": "KEYCODE_HOME",
+               "recents": "KEYCODE_APP_SWITCH", "wake": "KEYCODE_WAKEUP"}[verb]
+        cmd = f"input keyevent {key}"
+        if verb == "enter":
+            ops = [(dict(op="enter"), cmd)]
+        elif verb != "wake":
+            ops = [(dict(op="key", k=verb), cmd)]
+        did = {"enter": "Pressed Enter", "back": "Went back", "home": "Went to the home screen",
+               "recents": "Opened recent apps", "wake": "Woke the screen"}[verb]
+    elif verb == "open":
+        name = " ".join(rest).strip()
+        if not name:
+            die("pepa-do open APP (name or package)", 3)
+        if is_money(name):
+            die("That's a banking or payment app. Pepa doesn't open those: tell the owner.", 3)
+        pkg = APPS.get(name.lower()) or (name if re.fullmatch(r"[\w]+(\.[\w]+)+", name) else None)
+        if not pkg:
+            hits = [l.split(":", 1)[1].strip() for l in sh("pm list packages").splitlines() if l.startswith("package:")]
+            words = name.lower().split()
+            hits = [h for h in hits if all(w in h.lower() for w in words)]
+            if len(hits) != 1:
+                die(f"Couldn't pick one app for '{name}': " + (", ".join(hits[:12]) if hits else "no match") +
+                    ". Use the package name.", 3)
+            pkg = hits[0]
+        if is_money(pkg):
+            die("That's a banking or payment app. Pepa doesn't open those: tell the owner.", 3)
+        mk = f"monkey -p {q(pkg)} -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1"
+        # `cmd package` and `am` are small native calls; monkey starts a whole Java program (seconds on this phone).
+        # Same intent and flags as a tap on the app's icon; monkey only when the app has no single launcher screen.
+        cmd = (f"c=$(cmd package resolve-activity --brief {q(pkg)} 2>/dev/null | tail -n 1); "
+               f"case \"$c\" in {q(pkg)}/*) am start -n \"$c\" -a android.intent.action.MAIN "
+               f"-c android.intent.category.LAUNCHER -f 0x10200000 >/dev/null 2>&1 || {mk};; "
+               f"*'No activity found'*) echo @@NOAPP;; *) {mk};; esac")
+        want = pkg
+        did = f"Opened {app_name(pkg)}"
+    elif verb == "link":
+        if not rest:
+            die("pepa-do link URL", 3)
+        cmd = f"am start -a android.intent.action.VIEW -d {q(rest[0])} >/dev/null 2>&1"
+        did = f"Opened link {rest[0][:80]}"
+    elif verb == "wait":
+        secs = float(rest[0]) if rest and re.fullmatch(r"\d+(\.\d+)?", rest[0]) else 2
+        cmd, did = "true", f"Waited {secs:g} s"
+        WAIT["wait"] = min(secs, 30)
+    else:
+        die(f"Unknown action '{verb}'. `pepa-do --help` lists them.", 3)
+
+    wait = WAIT.get(verb, 1.0)
+    if probe is not None:
+        s = fast(verb, cmd, ops, wait, probe, want)
+        before = s.pop("_before")
+        save(s, shot, grab=True)
+    else:
+        # the slow way, one phone call: refuse if locked, act, wait, look again
+        before = snap["id"] if snap and snap.get("src", "dump") == "dump" else None
+        full = (f"mkdir -p {DEV}; if [ \"{verb}\" != wake ] && {LOCKCHK}; then echo @@LOCKED; else {cmd}; fi; "
+                f"sleep {wait}; " + OBSERVE + (f"; screencap -p {DEV}/screen.png" if shot else ""))
+        meta = sh(full)
+        if "@@LOCKED" in meta:
+            die(LOCKED_MSG, 2)
+        s = finish_look(meta, shot)
+        if "@@TYPEFAIL" in meta:
+            print("TYPING FAILED: the Agent Pepa app didn't take the text (is it installed and running?).")
+    if "--shot" in flags and s.get("shot"):
+        mark(s)
+    print("DID: " + did)
+    if verb == "wait" or before is None:
+        pass
+    elif s["id"] != before:
+        print("SCREEN CHANGED.")
+    else:
+        print("SCREEN DID NOT CHANGE: the action may not have worked. Look at the list before trying another way.")
+    show(s, "--all" in flags, find)
+    trail(did, s)
+    slow_hint(s)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

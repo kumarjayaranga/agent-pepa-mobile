@@ -1,0 +1,15 @@
+{
+  "name": "Agent Pepa",
+  "short_name": "Pepa",
+  "description": "Agent Pepa Mobile: Factory // Control Room",
+  "start_url": "/#console",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b2228",
+  "theme_color": "#0d2a32",
+  "icons": [
+    { "src": "/ui/brand/emblem-160.png", "sizes": "160x160", "type": "image/png", "purpose": "any" },
+    { "src": "/ui/brand/emblem-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

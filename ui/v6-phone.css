@@ -1,0 +1,450 @@
+  /* =====================================================================
+     PHONE SHELL (v6, 2026-12-06). Designed for the phone first (Moto G04s,
+     411 x 772 CSS px), same Factory look. Wide screens keep the PC layout.
+     - The app is one column: top bar, status strip, the page, a dock.
+     - Every page scrolls by itself; only the Console is fixed (the chat
+       scrolls, the message bar stays above the dock / keyboard).
+     - Cheaper effects: no full-screen scanline layer, smaller shadows.
+     ===================================================================== */
+  .dockmore, #moreSheet, #opsBtn, #deskFull { display: none; }
+  @media (max-width: 899px), (max-height: 520px) {   /* a phone held either way */
+    :root { --dock: 60px; --safe-b: env(safe-area-inset-bottom, 0px); --top: 50px; --strip: 34px; }
+    html, body { height: 100%; }
+    body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; font-size: 15px;
+           background: linear-gradient(180deg, var(--desk-1) 0%, var(--desk-2) 22%, var(--desk-3) 55%, var(--desk-4) 100%); }
+    /* the show's tall thin rules, drawn once behind everything (no fixed full-screen layer) */
+    body::before { position: absolute; background:
+      linear-gradient(180deg, rgba(196,232,238,.32), transparent 70%) 9% 0 / 1px 46% no-repeat,
+      linear-gradient(180deg, rgba(196,232,238,.32), transparent 70%) 37% 0 / 1px 62% no-repeat,
+      linear-gradient(180deg, rgba(196,232,238,.32), transparent 70%) 72% 0 / 1px 54% no-repeat,
+      linear-gradient(180deg, rgba(196,232,238,.32), transparent 70%) 93% 0 / 1px 40% no-repeat; }
+
+    /* ---- top bar: emblem, name, X.A.N.A., stop, reset ---- */
+    header { flex: none; height: var(--top); padding: 0 8px 0 10px; gap: 8px; z-index: 20; }  /* above the page: the dock lives in here */
+    .brand { gap: 8px; min-width: 0; } .brand img { width: 30px; height: 30px; }
+    .brand b { font-size: 14px; letter-spacing: .2em; white-space: nowrap; } .brand small { display: none; }
+    header .limit { display: none; }
+    header .btn.lkey { width: 44px; height: 38px; padding: 5px 0 4px; }
+    header .btn.lkey svg { width: 18px; height: 18px; }
+
+    /* ---- status strip ---- */
+    #strip { flex: none; height: var(--strip); padding: 0 8px; gap: 6px; }
+    #strip .status { flex: 1; min-width: 0; height: 26px; padding: 0 8px; font-size: 11px; }
+    #strip .status .task { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #strip .chip.model { display: none; }
+    #strip .chip.qkey { padding: 3px 8px 3px 6px; }
+    #strip .zchip { margin-left: 0; height: 26px; }
+    #opsBtn { display: inline-grid; place-items: center; flex: none; width: 34px; height: 26px; border: 1px solid var(--frame-lo); border-radius: 6px 6px 2px 2px;
+      background: linear-gradient(180deg, rgba(255,255,255,.07), rgba(0,0,0,.12)), var(--chip); color: var(--chip-tx); cursor: pointer; padding: 0; }
+    #opsBtn svg { width: 16px; height: 16px; transition: transform .2s; }
+    body.ops #opsBtn { background: linear-gradient(180deg, var(--frame-hi), var(--frame-c)); color: #06181d; border-color: var(--frame-hi); }
+    body.ops #opsBtn svg { transform: rotate(180deg); }
+
+    /* ---- the page area: one page at a time, it scrolls ---- */
+    .shell { flex: 1; min-height: 0; display: block; position: relative; padding: 0; }
+    .shell > .page { grid-area: auto; }
+    .shell > .page.on, .shell > .page.leaving { display: flex; flex-direction: column; position: absolute; inset: 0 0 calc(var(--dock) + var(--safe-b)) 0;
+      overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+      gap: 14px; padding: 10px 8px 22px; grid-template-columns: none; grid-template-rows: none; }
+    .shell > .page > *, .shell > .page .col { flex: none; min-width: 0; }
+    .col { overflow: visible; gap: 14px; padding: 0 !important; }
+
+    /* ---- windows: slimmer frames on a phone ---- */
+    .panel { border-width: 24px 3px 12px; box-shadow: 0 0 0 1px var(--frame-sh), 0 6px 14px rgba(0,0,0,.4); padding: 10px; }
+    .panel > .head { top: -24px; left: -3px; right: -3px; height: 24px; }
+    .panel::after { bottom: -10px; height: 7px; background-size: 30px 5px, 10px 5px; font-size: 0; }
+    .panel > .head > :last-child:not(:first-child) { letter-spacing: .1em; }
+    .panel.helper, .panel.bgjob, .panel.jobcard, .panel.focus { border-width: 6px 3px 5px; }
+    #composeShade { backdrop-filter: none; }
+
+    /* ---- dock: the main pages + MORE ---- */
+    #topnav { position: fixed; z-index: 40; left: 0; right: 0; bottom: 0; height: calc(var(--dock) + var(--safe-b)); padding: 6px 6px calc(6px + var(--safe-b));
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; overflow: visible;
+      background: linear-gradient(180deg, #2b6676, #173e4a 40%, #0d2a32); border-top: 1px solid var(--frame-hi);
+      box-shadow: 0 -8px 18px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.25); }
+    #topnav a, #topnav .dockmore { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      padding: 4px 0 7px; min-width: 0; height: 100%; font: 700 9px/1 var(--mono); letter-spacing: .12em; color: var(--chip-tx); white-space: nowrap;
+      border: 1px solid var(--frame-sh); border-radius: 6px 6px 2px 2px; cursor: pointer;
+      background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(0,0,0,.18)), var(--chip); box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 2px 0 rgba(0,0,0,.4); }
+    #topnav a svg, #topnav .dockmore svg { display: block !important; width: 20px; height: 20px; filter: drop-shadow(0 0 4px rgba(111,214,238,.35)); }
+    #topnav a::after, #topnav .dockmore::after { content: ""; position: absolute; left: 30%; right: 30%; bottom: 3px; height: 2px; border-radius: 1px; background: rgba(185,226,234,.18); }
+    #topnav a.on { background: linear-gradient(180deg, var(--frame-hi), var(--frame-c)); color: #06181d; border-color: var(--frame-hi); box-shadow: 0 0 14px rgba(140,195,207,.45), inset 0 1px 0 rgba(255,255,255,.5); }
+    #topnav a.on svg { filter: none; }
+    #topnav a.on::after { background: var(--lime); box-shadow: 0 0 6px var(--lime); }
+    #topnav a > span[style], #topnav .spacer { display: none !important; }
+    #topnav a[data-p="files"], #topnav a[data-p="skills"], #topnav a[data-p="desktop"], #topnav a[data-p="settings"] { display: none; }
+    #console .composer #brainChip #bcAdv { display: none; }
+    #topnav .dockmore { display: flex; }
+    #topnav .dockmore.on { color: var(--gold); border-color: rgba(255,178,30,.6); }
+    #topnav .dockmore.dot::before { content: ""; position: absolute; top: 6px; right: 9px; width: 7px; height: 7px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 6px var(--lime); }
+    #moreSheet .keys a .dotb { position: static; margin-left: auto; }
+    #topnav a .badge { position: absolute; top: 3px; right: 6px; }
+    #topnav a .dotb { position: absolute; top: 6px; right: 9px; }
+    body.kb #topnav { display: none; }
+    body.kb .shell > .page.on { bottom: 0; }
+
+    /* MORE: a launcher window above the dock */
+    #moreSheet { position: fixed; z-index: 39; left: 8px; right: 8px; bottom: calc(var(--dock) + var(--safe-b) + 10px); display: block;
+      transform: translateY(16px); opacity: 0; pointer-events: none; transition: transform .18s, opacity .18s; }
+    #moreSheet.open { transform: none; opacity: 1; pointer-events: auto; }
+    #moreSheet .keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    #moreSheet .keys a { display: flex; align-items: center; gap: 10px; padding: 14px 12px; font: 700 11px/1.2 var(--mono); letter-spacing: .14em; color: var(--chip-tx);
+      border: 1px solid var(--frame-lo); background: linear-gradient(180deg, rgba(255,255,255,.08), rgba(0,0,0,.15)), var(--chip); }
+    #moreSheet .keys a svg { width: 22px; height: 22px; flex: none; color: var(--purple); filter: drop-shadow(0 0 5px rgba(111,214,238,.5)); }
+    #moreSheet .keys a.on { background: linear-gradient(180deg, var(--frame-hi), var(--frame-c)); color: #06181d; }
+    #moreSheet .keys a.on svg { color: #06181d; filter: none; }
+    #moreShade { position: fixed; inset: 0; z-index: 38; background: rgba(2,10,12,.55); display: none; }
+    #moreShade.open { display: block; }
+
+    /* =================== CONSOLE: fixed frame, the chat scrolls =================== */
+    .shell > #console.on { overflow: hidden; gap: 0; padding: 0; }
+    #console > .col:first-child { padding: 6px 8px 0 !important; gap: 0; }
+    #console > .col:first-child > .panel:not(:first-child) { display: none; }       /* quick reply + advisor: desktop only */
+    /* Pepa's field card, compact bar: small ID card + name + state + context bar (tap = job details) */
+    #console > .col:first-child > .panel:first-child { border-width: 3px; padding: 6px 10px 7px; cursor: pointer;
+      display: grid; grid-template-columns: minmax(0, 1fr) 128px; align-items: center; column-gap: 10px; }
+    #console > .col:first-child > .panel:first-child > .head, #console > .col:first-child > .panel:first-child::before,
+    #console > .col:first-child > .panel:first-child::after { display: none; }
+    #console > .col:first-child > .panel:first-child .meter { margin: 0; align-self: center; }
+    #console > .col:first-child > .panel:first-child .meter .row { flex-direction: column; align-items: flex-end; gap: 3px; letter-spacing: .06em; }
+    #console .idrow { grid-template-columns: 58px minmax(0, 1fr); gap: 10px; align-items: center; margin: 0; }
+    #console .idcard { padding: 3px 3px 4px; border-width: 2px; }
+    #console .idcard .ph { height: 46px; }
+    #console .idcard .nm, #console .idcard .obar { display: none; }
+    #console .idcard .dots { margin: 3px 0 0; gap: 1px; } #console .idcard .dots i { width: 4px; height: 4px; }
+    #console .idcard .nb { display: none; }
+    #console .idcard .tag { font-size: 6px; padding: 1px 0; }
+    #console .agent h2 { font-size: 18px; margin: 0; line-height: 1.15; }
+    #console .agent .sub { font-size: 11px; margin: 1px 0 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #console .agent .state-line { font-size: 11px; }
+    #console .facts { display: none; }
+    #console .meter { margin-top: 6px; } #console .meter .row { font-size: 10px; } #console .meter .bar { height: 4px; }
+    /* chat fills the rest */
+    #console > .chat { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 8px 8px 8px; }
+    #console .feed > .head .filters { display: none; }
+    #console .feed { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    #console .msgs { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+      padding: 8px 8px 14px 10px; margin: 0; gap: 12px; }
+    #console .filters span[data-f="telegram"], #console .filters span[data-f="whatsapp"] { display: none; }
+    .msg { max-width: 100%; }
+    .msg .bubble { font-size: 15px; padding: 9px 12px; }
+    .msg.owner { padding-left: 10%; } .msg.pepa { padding-right: 4%; }
+    .msg .meta { font-size: 11px; }
+    .msg pre, .msg table { max-width: 100%; overflow-x: auto; }
+    /* job track: slim */
+    #console .panel.launch { flex: none; border-width: 3px; padding: 3px 6px; }
+    #console .panel.launch .step { font-size: 8.5px; letter-spacing: .1em; padding: 2px 0 4px; }
+    /* message bar: attach · text · brain · send */
+    #console .panel.composer { flex: none; padding: 5px; gap: 5px; grid-template-columns: 40px minmax(0, 1fr) auto 52px; align-items: end; }
+    #console .composer .attach { width: 40px; height: 44px; }
+    #console .composer textarea { height: 44px; min-height: 44px; max-height: 34dvh; font-size: 16px; padding: 10px 10px; }
+    #console .composer .expand { display: none; }
+    /* context ring + % (tap: details and compact) and the brain key (model over effort) */
+    #console .panel.composer { grid-template-columns: 40px minmax(0, 1fr) auto auto 52px; }
+    #console .composer #ctxChip { display: flex !important; height: 44px; padding: 0 5px; gap: 3px; font-size: 10px; align-items: center; }
+    #console .composer #ctxChip svg { width: 16px; height: 16px; }
+    #console .composer #brainChip { height: 44px; max-width: 78px; padding: 0 6px; font-size: 10px; overflow: hidden;
+      display: flex; flex-direction: column; justify-content: center; line-height: 1.2; }
+    #console .composer #brainChip .caret { display: none; }
+    /* Effort / Advisor / More brains open inside the menu, under the list (not beside it, off screen) */
+    #console .composer .menu.sub { position: static; left: auto; right: auto; bottom: auto; width: auto; max-height: none;
+      overflow: visible; box-shadow: none; margin: 6px 10px 8px; }
+    #console .composer .send.lkey { width: 52px; height: 44px; }
+    #console .composer .menu { left: 6px; right: 6px; bottom: calc(100% + 6px); max-height: 60dvh; overflow-y: auto; }
+    /* ops sheet: job timer, queue, squad of this job (tap ▼ in the strip) */
+    #console > .col.right { display: none; }
+    body.ops #console > .col.right { display: flex; position: absolute; z-index: 6; left: 0; right: 0; top: 0; max-height: 78%; overflow-y: auto;
+      padding: 10px 8px 18px !important; gap: 14px; background: linear-gradient(180deg, rgba(10,30,36,.97), rgba(8,22,26,.98));
+      border-bottom: 2px solid var(--frame-hi); box-shadow: 0 18px 30px rgba(0,0,0,.6); animation: opsIn .18s ease-out; }
+    @keyframes opsIn { from { transform: translateY(-14px); opacity: 0; } }
+    .jtimer .tc { font-size: 34px; }
+
+    /* =================== other pages: stacked windows =================== */
+    #squad > .col, #squad > .detail { width: 100%; }
+    #squad .detail { min-height: 36dvh; }
+    #energy > * { width: 100%; }
+    .shell > #energy.on, .shell > #settings.on { position: absolute; row-gap: 14px; padding-top: 10px; overflow-y: auto; }
+    #energy .split { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    #squad .detail .placeholder { padding: 40px 16px; }
+    #energy .big { font-size: 28px; }
+    #energy .echart .chart { height: 210px; flex: none; }
+    #energy .jscroll { max-height: 300px; }
+    #energy > .note { white-space: normal; margin-top: -18px; }
+    #files .fbox { min-height: calc(100dvh - 220px); }
+    #files .fbar { flex-wrap: wrap; gap: 6px; }
+    #files .crumbs { order: 9; flex-basis: 100%; }
+    #fprev:not([hidden]) { position: fixed; z-index: 30; left: 6px; right: 6px; top: calc(var(--top) + var(--strip) + 30px); bottom: calc(var(--dock) + var(--safe-b) + 18px); overflow: auto; }
+    #skills .kbar { flex-wrap: wrap; } #skills .kbar .tabs { overflow-x: auto; flex-wrap: nowrap; max-width: 100%; }
+    #skills .kpane { min-height: 40dvh; } #skills .kscroll { max-height: none; overflow: visible; }
+    #desktop .dbar { flex-wrap: wrap; gap: 8px; } #desktop .dbar .grow { flex-basis: 100%; order: 9; font-size: 12px; }
+    body.desk-on #desktop .dbar .grow { display: none; }
+    body:not(.desk-on) #deskFull { display: none; }   /* nothing to show full screen yet */
+    #dPop { display: none !important; }   /* NEW WINDOW: on a phone the desktop already has the whole screen */   /* while it runs, the desktop gets the room */
+    #desktop .dview { flex: 1 1 0; height: auto; min-height: 300px; padding: 0; }
+    #desktop .dview iframe { width: 100%; height: 100%; border: 0; display: block; }
+    #deskFull { display: inline-flex; }
+    #map .mapbox { height: 56dvh; min-height: 320px; }
+    #map .mapside { display: flex; flex-direction: column; gap: 14px; }
+    #map .maphud .sub { display: none; }
+    .s5hero { grid-template-columns: minmax(0, 1fr) !important; justify-items: center; text-align: center; gap: 6px; padding: 8px 0 !important; }
+    .s5hero canvas { width: 170px !important; height: 170px !important; }
+    .s5hero h1 { font-size: 34px; }
+    .s5read { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; text-align: left; }
+    .s5count { gap: 10px; padding: 6px 10px; } .s5count .digits { font-size: 24px; }
+    #settings .set { display: grid !important; grid-template-columns: minmax(0, 1fr) !important; gap: 6px; }
+    #settings .set select, #settings .set .input { width: 100%; max-width: 100%; }
+    #settings .sw { justify-self: start; }
+    #settings > div { width: 100%; }
+
+    /* ============ v7 (2026-12-06): screen corners, card controls, live job line, page fixes ============ */
+    /* the screen is rounded (the app tells us how much: --corner-t / --corner-b, CSS px). Keys near a corner sit
+       inside the curve, and the dock's outer keys follow it, the way iPhone apps are built. */
+    :root { --corner-t: 28px; --corner-b: 28px; --cut-top: 0px; --dock: 64px;
+            --edge: max(12px, calc(var(--corner-t) * .5)); --dock-r: max(6px, calc(var(--corner-b) - 9px)); }
+    header { padding: 0 var(--edge); }
+    #topnav { padding: 6px 10px calc(8px + var(--safe-b)); gap: 6px; }
+    #topnav > a[data-p="console"] { border-bottom-left-radius: var(--dock-r); }
+    #topnav > .dockmore { border-bottom-right-radius: var(--dock-r); }
+    /* the top-right key follows the screen's top-right curve the same way (it sits ~6px under the top edge) */
+    :root { --key-tr: max(10px, calc(var(--corner-t) - 6px)); }
+    header #resetBtn { border-top-right-radius: var(--key-tr); }
+    #moreSheet { left: 10px; right: 10px; }
+    #deskExit { top: max(14px, calc(var(--corner-t) * .45)); right: max(14px, calc(var(--corner-t) * .45)); }
+
+    /* page frames: start at the top (a centred column that's taller than the screen hides its top: Sector 5) */
+    .shell > .page.on, .shell > #settings.on, .shell > #energy.on, .shell > #map.on { justify-content: flex-start; align-content: flex-start; }
+
+    /* Pepa's card holds the brain (tap the model) and the context (tap the meter); the message bar is only for typing */
+    #console .cardhost { position: relative; z-index: 8; }
+    #console > .col:first-child > .panel:first-child { grid-template-columns: minmax(0, 1fr) 136px; }
+    #console .agent #agentModel { display: none; }
+    #console .agent #brainChip { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; height: 24px; max-width: 100%; min-width: 0;
+      margin: 3px 0 4px; padding: 0 9px; font: 700 10px/1 var(--mono); letter-spacing: .1em; white-space: nowrap; overflow: hidden;
+      border-radius: 12px; border: 1px solid var(--frame-lo); color: var(--chip-tx); cursor: pointer;
+      background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(0,0,0,.16)), var(--chip); box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
+      transition: border-color .15s, box-shadow .15s; }
+    #console .agent #brainChip > span { display: inline; margin: 0; padding: 0; font: inherit; letter-spacing: inherit; }
+    #console .agent #brainChip .eff { color: var(--purple); }
+    #console .agent #brainChip .eff::before { content: "· "; color: var(--muted); }
+    #console .agent #brainChip .caret { display: inline; font-size: 8px; color: var(--purple); transition: transform .2s; }
+    #console .agent #brainChip.open { border-color: var(--frame-hi); box-shadow: 0 0 12px rgba(111,214,238,.35); }
+    #console .ctxtap { cursor: pointer; padding: 5px 6px; margin: -5px -6px; border-radius: 8px; border: 1px solid transparent; transition: background .15s, border-color .15s; }
+    #console .ctxtap:active, #console .ctxtap.open { background: rgba(111,214,238,.08); border-color: var(--frame-lo); }
+    #console .ctxtap .row span:first-child::after { content: " ›"; color: var(--purple); }
+    #console #memPct { white-space: nowrap; letter-spacing: .02em; }
+    #console .pmenu { position: absolute; top: calc(100% + 6px); left: 8px; right: 8px; bottom: auto; width: auto; max-height: 64dvh; overflow-y: auto;
+      z-index: 30; border-radius: 10px; animation: menuDrop .16s ease-out; }
+    #console .pmenu .menu.sub { position: static; left: auto; right: auto; bottom: auto; width: auto; max-height: none; overflow: visible; box-shadow: none; margin: 6px 10px 8px; }
+    @keyframes menuDrop { from { opacity: 0; transform: translateY(-8px); } }
+    #console .panel.composer { grid-template-columns: 40px minmax(0, 1fr) 52px; }
+    #console .composer #ctxChip { display: none !important; }
+
+    /* the job line RECEIVED → THINKING → WORKING → DONE: alive while a job runs, a flash when it's done */
+    #console .panel.launch { position: relative; overflow: hidden; padding: 8px 10px 7px; }
+    #console .panel.launch .step { gap: 5px; transition: color .3s; }
+    #console .panel.launch .step::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; box-sizing: border-box;
+      border: 1.5px solid rgba(220,240,245,.35); transition: background .3s, border-color .3s, box-shadow .3s; }
+    #console .panel.launch .step::after { margin: 0 6px; height: 2px; border-radius: 1px; transform-origin: left center; }
+    #console .panel.launch .step.done::before { background: var(--lime); border-color: var(--lime); box-shadow: 0 0 8px var(--lime); }
+    #console .panel.launch .step.done::after { animation: railFill .5s ease-out; }
+    #console .panel.launch .step.now { text-shadow: none; color: transparent; -webkit-background-clip: text; background-clip: text;
+      background-image: linear-gradient(90deg, var(--purple) 0 35%, #f2fdff 50%, var(--purple) 65% 100%); background-size: 300% 100%;
+      animation: railShine 1.8s linear infinite; }
+    #console .panel.launch .step.now::before { background: var(--purple); border-color: var(--purple); animation: railPing 1.2s ease-out infinite; }
+    #console .panel.launch .step.now::after { background: linear-gradient(90deg, transparent, #effcff, transparent) -60% 0 / 45% 100% no-repeat,
+      linear-gradient(90deg, var(--purple), rgba(111,214,238,.12)); animation: railFlow 1.1s linear infinite; }
+    #console .panel.launch .step small { color: var(--muted); -webkit-text-fill-color: var(--muted); }
+    #console .panel.launch:has(.step.now)::before { display: block; content: ""; position: absolute; inset: 0 auto 0 -40%; width: 40%; height: auto;
+      border: 0; border-radius: 0; box-shadow: none; opacity: 1; transform: none; pointer-events: none;
+      background: linear-gradient(90deg, transparent, rgba(111,214,238,.14), transparent); animation: railSweep 2.6s linear infinite; }
+    #console .panel.launch:not(:has(.step.now)):not(:has(.step.done)) .step:first-child::before { animation: railIdle 2.6s ease-in-out infinite; }
+    #console .panel.launch.flash { animation: railDone 1.5s ease-out; }
+    #console .panel.launch.flash .step[data-s="done"] { animation: railDoneTx 1.5s ease-out; }
+    @keyframes railFill { from { transform: scaleX(0); } }
+    @keyframes railShine { from { background-position: 100% 0; } to { background-position: 0 0; } }
+    @keyframes railPing { 0% { box-shadow: 0 0 0 0 rgba(111,214,238,.75); } 100% { box-shadow: 0 0 0 8px rgba(111,214,238,0); } }
+    @keyframes railFlow { to { background-position: 160% 0, 0 0; } }
+    @keyframes railSweep { to { left: 100%; } }
+    @keyframes railIdle { 50% { border-color: rgba(111,214,238,.9); box-shadow: 0 0 6px rgba(111,214,238,.5); } }
+    @keyframes railDone { 0%, 30% { box-shadow: 0 0 0 1px var(--lime), 0 0 24px var(--lime-dim, rgba(160,255,80,.5)); } }
+    @keyframes railDoneTx { 0%, 40% { color: #fff; text-shadow: 0 0 12px var(--lime); transform: scale(1.12); } }
+    body.calm #console .panel.launch, body.calm #console .panel.launch *, body.calm #console .panel.launch::before,
+    body.calm #console .panel.launch *::before, body.calm #console .panel.launch *::after { animation: none !important; }
+    @media (prefers-reduced-motion: reduce) { #console .panel.launch, #console .panel.launch *, #console .panel.launch::before,
+      #console .panel.launch *::before, #console .panel.launch *::after { animation: none !important; } }
+
+    /* Energy: the note under the last window was pulled up under it */
+    #energy > .note { margin-top: 0; padding: 0 4px; }
+    /* the 7-day chart: its colour key moves under the title bar (in the bar it was cut off: "HAI…") */
+    #energy .echart { padding-top: 34px; }
+    #energy .echart > .head { overflow: visible; }
+    #energy .echart > .head .legend { position: absolute; top: calc(100% + 10px); left: 10px; right: 10px; display: flex; flex-wrap: wrap;
+      justify-content: flex-start; gap: 4px 14px; font-size: 10px; margin: 0; max-width: none; width: auto; overflow: visible; color: rgba(220,240,245,.72); }
+    #energy .echart > .head .legend span { color: inherit; }
+    /* Files: the full name on its own line, size and date under it, actions when the file is picked */
+    #files .frow { grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 3px; padding: 9px 10px; }
+    #files .frow > span:empty { display: none; }
+    #files .frow .ic { grid-column: 1; grid-row: 1 / span 2; align-self: center; }
+    #files .frow .nm { grid-column: 2 / span 2; grid-row: 1; white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 1.3; }
+    #files .frow .tm { grid-column: 2; grid-row: 2; text-align: left; }
+    #files .frow .sz { grid-column: 3; grid-row: 2; }
+    #files .frow .acts { grid-column: 2 / span 2; grid-row: 3; display: none; flex-wrap: wrap; gap: 6px; margin-top: 4px; opacity: 1; }
+    #files .frow.sel .acts { display: flex; }
+    #files .ffoot { flex-wrap: wrap; gap: 4px 12px; line-height: 1.4; }
+    /* the preview's title bar (and its ✕) was cut off by its own scrolling: pin it at the top, with a big close key */
+    #fprev:not([hidden]) { border-top-width: 3px; padding-top: 0; }
+    #fprev > .head { position: sticky; top: 0; left: auto; right: auto; z-index: 3; height: 40px; margin: 0 -10px 8px; padding: 0 6px 0 12px;
+      display: flex; align-items: center; justify-content: space-between; background: linear-gradient(180deg, var(--frame-hi), var(--frame-c)); }
+    #fprev > .head .label { color: #06181d; }
+    #fprev > .head #pvClose { width: 36px; height: 30px; font-size: 16px; }
+    #console .agent #brainChip .caret { transform: rotate(180deg); }
+    #console .agent #brainChip.open .caret { transform: none; }
+    /* Map: even spacing, every window the same width */
+    .shell > #map.on { gap: 14px; }
+    #map .mapside { padding: 0; gap: 14px; }
+    #map .mapbox { height: min(108vw, 56dvh); min-height: 300px; }
+    /* Sector 5: the phone has no Telegram or WhatsApp bridge of its own */
+    #settings .sgroup:has(#sTg) { display: none; }
+
+    /* overlays */
+    .bootwin { max-width: 94vw; }
+    .zdrawer { left: 6px !important; right: 6px !important; width: auto !important; top: calc(var(--top) + var(--strip) + 4px) !important; max-height: calc(100dvh - 140px); overflow-y: auto; }
+    #zwash { inset: var(--top) 0 0 0; }
+    .toast { bottom: calc(var(--dock) + 16px) !important; left: 10px !important; right: 10px !important; max-width: none !important; }
+    .msg .media img, .msg .media video { max-width: 100%; height: auto; }
+  }
+  /* desktop: full-screen exit key (phone) */
+  body.deskfull #desktop .dview { position: fixed; z-index: 60; inset: 0; height: auto; min-height: 0; border: 0; margin: 0; }
+  body.deskfull .shell { z-index: 70; }   /* above the header and dock */
+  body.deskfull > header, body.deskfull #strip, body.deskfull #topnav { visibility: hidden; }
+  #deskExit { display: none; position: fixed; z-index: 61; right: 10px; top: 10px; width: 42px; height: 42px; place-items: center; border-radius: 50%;
+    background: rgba(8,26,32,.8); color: #fff; border: 1px solid var(--frame-hi); font: 700 18px/1 var(--mono); }
+
+    /* touch has no hover: keep COPY / REPLY visible but quiet (2026-12-06) */
+    .msg .meta .rbtn { opacity: .7; padding: 6px 7px; }
+    .work .wk-stop { padding: 8px 12px; }
+
+  /* ================= START-UP, redesigned for the phone (2026-12-07) =================
+     Full screen, one column, no window frame. It starts where the app's own waking screen ends (same dark
+     background, the emblem in the same place and size, the name under it), so the two read as one animation:
+     the rings spin up around the emblem, a ring fills as the real checks come in, the checks light up as tiles,
+     READY, then the screen flies through the emblem while the top bar drops in and the dock rises.
+     Only transform and opacity move (cheap on this phone). Sleep / wake keep the old CRT effect: every rule here
+     hangs on #sysfx.pb, which only the start-up sets (see build-v6.mjs). */
+  #sysfx.pb .black, #sysfx.pb .crt, #sysfx.pb .desk::after { display: none; }
+  #sysfx.pb .desk { opacity: 1; background:
+      linear-gradient(180deg, rgba(196,232,238,.20), transparent 70%) 9% 0 / 1px 46% no-repeat,
+      linear-gradient(180deg, rgba(196,232,238,.20), transparent 70%) 37% 0 / 1px 30% no-repeat,
+      linear-gradient(180deg, rgba(196,232,238,.20), transparent 70%) 72% 0 / 1px 26% no-repeat,
+      linear-gradient(180deg, rgba(196,232,238,.20), transparent 70%) 93% 0 / 1px 40% no-repeat,
+      radial-gradient(circle at 50% calc(var(--pb-y) + 102px), rgba(111,214,238,.16), rgba(111,214,238,0) 300px),
+      linear-gradient(180deg, #0a1213, #0b1b20 58%, #0a1213); }
+  #sysfx { --pb-y: max(58px, min(calc(50dvh - 189px), calc(100dvh - 569px))); }   /* top of the emblem's ring box */
+  .pboot { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; padding: 0 22px;
+    color: var(--text); font-family: var(--mono); transform-origin: 50% calc(var(--pb-y) + 102px); }
+  #sysfx.pb .pboot { display: flex; }
+  /* corner marks that follow the screen's own curve */
+  .pboot .pb-c { position: absolute; width: 30px; height: 30px; border: 0 solid rgba(140,195,207,.45); opacity: 0; transition: opacity .4s; }
+  .pboot .pb-c.tl { left: 12px; top: 12px; border-width: 1px 0 0 1px; border-top-left-radius: max(8px, calc(var(--corner-t, 28px) - 12px)); }
+  .pboot .pb-c.tr { right: 12px; top: 12px; border-width: 1px 1px 0 0; border-top-right-radius: max(8px, calc(var(--corner-t, 28px) - 12px)); }
+  .pboot .pb-c.bl { left: 12px; bottom: 12px; border-width: 0 0 1px 1px; border-bottom-left-radius: max(8px, calc(var(--corner-b, 28px) - 12px)); }
+  .pboot .pb-c.br { right: 12px; bottom: 12px; border-width: 0 1px 1px 0; border-bottom-right-radius: max(8px, calc(var(--corner-b, 28px) - 12px)); }
+  /* top line: what is starting, and the time (kept under the camera hole) */
+  .pb-top { position: absolute; left: 28px; right: 28px; top: max(40px, calc(var(--cut-top, 0px) + 12px)); display: flex; align-items: center; gap: 8px;
+    font: 700 10px/1 var(--mono); letter-spacing: .18em; color: var(--chip-tx); opacity: 0; transition: opacity .35s; white-space: nowrap; }
+  .pb-top .glyph { flex: none; width: 11px; height: 11px; background: var(--gold); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+  .pb-top .r { margin-left: auto; font-weight: 400; opacity: .75; }
+  /* one light sweep down the screen (the scanner) */
+  .pb-sweep { position: absolute; left: 0; right: 0; top: 0; height: 110px; pointer-events: none; opacity: 0; transform: translateY(-120px);
+    background: linear-gradient(180deg, transparent, rgba(111,214,238,.10) 70%, rgba(200,246,255,.42) 97%, transparent); }
+  #sysfx.pb-open .pb-sweep { animation: pbSweep .95s .05s cubic-bezier(.4,0,.6,1) both; }
+  @keyframes pbSweep { 0% { opacity: 0; transform: translateY(-120px); } 12% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; transform: translateY(100dvh); } }
+
+  /* the emblem with its rings */
+  .pb-hero { margin-top: var(--pb-y); display: grid; justify-items: center; flex: none; }
+  #bootCore { position: relative; width: 204px; height: 204px; display: grid; place-items: center; }
+  #bootCore svg { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .4s; will-change: transform; }
+  #bootCore .ring1 { animation: spin 2.2s linear infinite; }
+  #bootCore .ring2 { animation: spin 6s linear infinite reverse; }
+  #bootCore.settled .ring1 { animation-duration: 14s; } #bootCore.settled .ring2 { animation-duration: 30s; }
+  #bootCore .arc { transform: rotate(-90deg); will-change: auto; }
+  #bootCore .arc .prog { stroke-dasharray: 553; stroke-dashoffset: calc(553px * (1 - var(--p, 0) / 100)); transition: stroke-dashoffset .22s ease-out, stroke .2s; }
+  #bootCore img { width: 150px; height: 150px; opacity: 1; transform: scale(.94); filter: none; transition: transform .5s cubic-bezier(.2,.9,.3,1.25); }
+  #bootCore.lit img { transform: scale(1); }
+  #bootCore .glow { width: 150px; height: 150px; }
+  #bootCore .shock { position: absolute; inset: 12px; border-radius: 50%; border: 2px solid var(--lime); opacity: 0; pointer-events: none; }
+  #sysfx.pb-open #bootCore svg, #sysfx.pb-open .pb-top, #sysfx.pb-open .pb-status { opacity: 1; }
+  #sysfx.pb-open .pboot .pb-c { opacity: 1; }
+  .pb-name { margin-top: 6px; font: 700 22px/1.3 var(--mono); letter-spacing: .3em; padding-left: .3em; color: var(--text); white-space: nowrap; }
+  .pb-sub { margin-top: 2px; font: 11px/1.3 var(--mono); letter-spacing: .25em; padding-left: .25em; color: var(--muted); white-space: nowrap; }
+
+  /* the step being checked, the percentage, a thin full-width bar; READY lands here */
+  .pb-status { position: relative; flex: none; width: min(100%, 396px); height: 30px; margin-top: 20px; opacity: 0; transition: opacity .35s; }
+  .pb-step { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; height: 20px;
+    font: 700 11px/20px var(--mono); letter-spacing: .18em; color: var(--chip-tx); transition: opacity .15s; }
+  .pb-step #bootStep { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pb-step .pct { flex: none; color: var(--muted); } .pb-step .pct b { font-size: 15px; color: var(--text); letter-spacing: .04em; }
+  .pb-line { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: rgba(140,195,207,.18); overflow: hidden; }
+  .pb-line i { display: block; height: 100%; background: var(--cyan, #6fd6ee); transform-origin: 0 50%; transform: scaleX(calc(var(--p, 0) / 100)); transition: transform .22s ease-out, background-color .2s; }
+  .pboot .bootbar { display: none; }
+  #sysfx.pb .ready-stamp { position: absolute; left: 0; right: 0; top: -3px; bottom: auto; transform: scale(1.5); padding: 0 0 0 .5em; border: 0; background: none;
+    text-align: center; font: 800 21px/24px var(--mono); letter-spacing: .5em; color: var(--lime); text-shadow: 0 0 14px rgba(141,255,98,.55); opacity: 0; }
+  #sysfx.pb .ready-stamp.bad { color: var(--red); text-shadow: 0 0 14px rgba(244,63,94,.5); }
+  #sysfx.pb.ready .ready-stamp { animation: pbReady .42s cubic-bezier(.2,.9,.3,1.3) forwards; }
+  @keyframes pbReady { 0% { opacity: 0; transform: scale(1.5); } 60% { opacity: 1; transform: scale(.96); } 100% { opacity: 1; transform: scale(1); } }
+  #sysfx.pb.ready .pb-step { opacity: 0; }
+  #sysfx.pb.ready .pb-line i { background: var(--lime); }
+  #sysfx.pb.ready #bootCore .arc .prog { stroke: var(--lime); }
+  #sysfx.pb.ready #bootCore .shock { animation: pbShock .6s ease-out forwards; }
+  @keyframes pbShock { 0% { opacity: .9; transform: scale(.9); } 100% { opacity: 0; transform: scale(1.55); } }
+
+  /* the checks: tiles that light up two by two (they shorten with … instead of running off the screen) */
+  .pboot .bootlog { flex: none; width: min(100%, 396px); min-height: 0; margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px;
+    font: 600 12px/1.2 var(--mono); white-space: normal; overflow: visible; }
+  .pboot .bootlog .ln { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 7px 10px 8px; border: 1px solid rgba(140,195,207,.20); border-left: 2px solid var(--lime);
+    border-radius: 2px 8px 2px 2px; background: rgba(13,34,41,.72); opacity: 0; animation: pbCell .2s ease-out forwards; }
+  @keyframes pbCell { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+  .pboot .bootlog .ln:has(.hd), .pboot .bootlog .ln:has(.caret), .pboot .bootlog .dots { display: none; }
+  .pboot .bootlog .ln:has(.v.warn) { border-left-color: var(--gold); } .pboot .bootlog .ln:has(.v.bad) { border-left-color: var(--red); }
+  .pboot .bootlog .ln:has(.v.wait) { border-left-color: var(--dim); }
+  .pboot .bootlog .k { font: 600 9.5px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--muted); }
+  .pboot .bootlog .v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sysfx.pb.ready .pboot .bootlog { opacity: .55; transition: opacity .25s; }
+
+  /* bottom: sound hint and how to skip */
+  .pboot .sndhint { position: absolute; left: 0; right: 0; bottom: max(46px, calc(env(safe-area-inset-bottom, 0px) + 40px)); text-align: center; font: 10.5px/1 var(--mono); letter-spacing: .16em; }
+  #sysfx.pb .skiphint { bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 18px)); letter-spacing: .26em; }
+  #sysfx.pb-open .skiphint { animation: fadeIn .4s .5s forwards; }
+
+  /* the way in: the screen flies through the emblem; the top bar drops in, the dock rises */
+  #sysfx.pb-close .pboot { animation: pbOut .3s cubic-bezier(.5,0,.9,.5) forwards; }
+  @keyframes pbOut { to { opacity: 0; transform: scale(1.3); } }
+  #sysfx.pb-close .desk { opacity: 0; transition: opacity .3s ease-in; }   /* only on the way out: at the start it must cover the page at once */
+  #sysfx.pb-close .skiphint { animation: none; opacity: 0; }
+  #sysfx.pb-close ~ header > :not(#topnav), #sysfx.pb-close ~ #strip { animation: pbDrop .24s cubic-bezier(.2,.85,.25,1) both; }
+  #sysfx.pb-close ~ #strip { animation-delay: .04s; }
+  #sysfx.pb-close ~ header #topnav { animation: pbRise .26s cubic-bezier(.2,.85,.25,1) both; }
+  @keyframes pbDrop { from { opacity: 0; transform: translateY(-120%); } to { opacity: 1; transform: none; } }
+  @keyframes pbRise { from { transform: translateY(110%); } to { transform: none; } }
+
+  /* a short screen (the phone on its side): emblem and step only */
+  @media (max-height: 560px) {
+    #sysfx { --pb-y: max(8px, calc(50dvh - 150px)); }
+    .pboot .bootlog, .pb-sub { display: none; }
+    #bootCore { width: 150px; height: 150px; } #bootCore img, #bootCore .glow { width: 108px; height: 108px; }
+    .pb-name { font-size: 16px; margin-top: 2px; } .pb-status { margin-top: 8px; } .pb-top { top: 16px; }
+  }
+  /* calm / reduced motion: nothing spins or flies, things just appear */
+  body.calm #bootCore .ring1, body.calm #bootCore .ring2, body.calm .pb-sweep, body.calm #bootCore .shock,
+  body.calm #sysfx.pb-close ~ header > *, body.calm #sysfx.pb-close ~ #strip, body.calm #sysfx.pb-close ~ header #topnav { animation: none !important; }
+  body.calm #sysfx.pb-close .pboot { animation: pbFade .25s forwards; } @keyframes pbFade { to { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    #bootCore .ring1, #bootCore .ring2, .pb-sweep, #bootCore .shock,
+    #sysfx.pb-close ~ header > *, #sysfx.pb-close ~ #strip, #sysfx.pb-close ~ header #topnav { animation: none !important; }
+    #sysfx.pb-close .pboot { animation: pbFade .25s forwards; }
+  }
+  /* the core never answered: READY's green turns red, and no green ring */
+  #sysfx.pb.ready:has(.ready-stamp.bad) #bootCore .arc .prog { stroke: var(--red); }
+  #sysfx.pb.ready:has(.ready-stamp.bad) .pb-line i { background: var(--red); }
+  #sysfx.pb.ready:has(.ready-stamp.bad) #bootCore .shock { border-color: var(--red); }
+  .pboot .bootlog .v.wait { color: var(--muted); }

@@ -1,0 +1,6 @@
+#!/bin/sh
+# XFCE session for Pepa's phone desktop (TigerVNC display :5)
+unset SESSION_MANAGER DBUS_SESSION_BUS_ADDRESS
+export XDG_RUNTIME_DIR=/tmp/runtime-root; mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+export NO_AT_BRIDGE=1
+exec dbus-launch --exit-with-session startxfce4

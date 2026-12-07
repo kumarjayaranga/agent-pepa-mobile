@@ -1,0 +1,12 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="talk" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_talk" android:shortcutLongLabel="@string/sc_talk">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="app.agentpepa"
+            android:targetClass="app.agentpepa.VoiceActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="voice" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/sc_voice" android:shortcutLongLabel="@string/sc_voice_long">
+        <intent android:action="app.agentpepa.VOICE_TOGGLE" android:targetPackage="app.agentpepa"
+            android:targetClass="app.agentpepa.MainActivity"/>
+    </shortcut>
+</shortcuts>

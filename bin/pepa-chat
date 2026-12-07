@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""pepa-chat: answer people for the owner, as him (only when he asks you to): WhatsApp, WhatsApp Business, SMS, email.
+
+  pepa-chat start              the chat open on his screen: read it, answer what's waiting, then keep answering
+  pepa-chat start "Name"       same, by the name or number as the app shows it (chat needn't be open;
+                               it looks in WhatsApp, then WhatsApp Business)
+  pepa-chat start ["Name"] --first   he asked you to message / reply to them: also send a message in his style NOW,
+                               even if they haven't written (never ask him what to say)
+  pepa-chat start "Name" --app business   only WhatsApp Business (--app whatsapp: only the normal one)
+  pepa-chat tell "text" [--to "Name"] [--now]   what the owner wants said / decided there
+  pepa-chat status             who you're answering, how many sent, what's waiting on the owner, the last lines
+  pepa-chat stop ["Name"]      hand it back to the owner (all chats if no name)
+  pepa-chat aside              move the voice panel out of the way so you can see the screen under it
+  pepa-chat mail on [hours]    "handle my emails": every NEW Gmail mail is sorted (ignore / tell the owner / ask the owner)
+                               and simple ones from real people get a short reply as him (default 24 h, max 168)
+  pepa-chat mail off           stop handling email      pepa-chat mail status   what it did lately
+
+New messages reach you from WhatsApp's notification and your replies go out through its Reply button, so the
+screen can be off. Needs notification access for Agent Pepa (the owner turns it on himself).
+"""
+import json
+import sys
+import urllib.request
+
+BASE = "http://127.0.0.1:8790/api/chat/"
+
+
+def call(path, body=None):
+    req = urllib.request.Request(BASE + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "X-Pepa": "1"})
+    with urllib.request.urlopen(req, timeout=180) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def opt(args, flag):
+    if flag in args:
+        i = args.index(flag)
+        val = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+        return val
+    return ""
+
+
+a = sys.argv[1:]
+if not a or a[0] in ("-h", "--help"):
+    sys.exit(__doc__)
+cmd, rest = a[0], a[1:]
+if cmd == "start":
+    first = "--first" in rest
+    rest = [x for x in rest if x != "--first"]
+    app = opt(rest, "--app")
+    out = call("start", {"name": " ".join(rest), "first": first, "app": app})
+elif cmd == "stop":
+    out = call("stop", {"name": " ".join(rest)})
+elif cmd == "status":
+    out = call("status")
+elif cmd == "mail":
+    sub = rest[0] if rest else "status"
+    if sub == "on":
+        out = call("mail", {"on": True, "hours": int(rest[1]) if len(rest) > 1 and rest[1].isdigit() else 24})
+    elif sub == "off":
+        out = call("mail", {"on": False})
+    else:
+        out = call("mail", {"status": True})
+elif cmd == "aside":
+    out = call("aside", {})
+elif cmd == "tell":
+    now = "--now" in rest
+    rest = [x for x in rest if x != "--now"]
+    to = opt(rest, "--to")
+    text = " ".join(rest).strip()
+    if not text:
+        sys.exit('pepa-chat tell "what the owner wants said" [--to "Name"] [--now]')
+    out = call("tell", {"text": text, "now": now, "name": to})
+else:
+    sys.exit(__doc__)
+print(json.dumps(out, ensure_ascii=False, indent=1))
+sys.exit(1 if out.get("error") else 0)

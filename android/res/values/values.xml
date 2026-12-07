@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="frame">#0A1213</color>
+    <string name="app_name">Agent Pepa</string>
+    <string name="sc_talk">Talk to Pepa</string>
+    <string name="sc_voice">Hey Pepa on/off</string>
+    <string name="eyes_sum">Lets Pepa see the screen and tap for you, fast</string>
+    <string name="eyes_desc">Agent Pepa uses this to read what is on the screen and to tap, swipe and type when you ask her to do something on the phone. It works only while the phone is unlocked, never reads or types passwords, and stays out of banking and payment apps. Nothing leaves the phone except what Pepa needs for the job you gave her.</string>
+    <string name="sc_voice_long">Turn \"Hey Pepa\" on or off</string>
+    <style name="Pepa" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/frame</item>
+        <item name="android:statusBarColor">@color/frame</item>
+        <item name="android:navigationBarColor">@color/frame</item>
+        <item name="android:colorAccent">#6FD6EE</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <!-- the "Hey Pepa" pop-up: see-through, over whatever is on screen -->
+    <style name="Pepa.Overlay" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:colorAccent">#6FD6EE</item>
+        <item name="android:windowAnimationStyle">@android:style/Animation.InputMethod</item>
+    </style>
+</resources>

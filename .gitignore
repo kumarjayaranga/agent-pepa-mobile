@@ -1,0 +1,11 @@
+android/out/
+__pycache__/
+*.pyc
+*.apk
+*.keystore
+*.jks
+state/
+secrets/
+backup-*/
+*.before-*
+.env*

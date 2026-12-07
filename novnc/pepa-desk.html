@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Pepa // Ubuntu desktop</title>
+<!-- Agent Pepa's phone desktop viewer (noVNC 1.6 core). Served by websockify from /root/pepa/novnc next to noVNC's own files.
+     TRACKPAD: drag = move the pointer, tap = click, tap then drag = hold and drag, two fingers = scroll, pinch = zoom,
+     two-finger tap = right click. TOUCH: tap where you want to click, hold = right click, drag = drag. -->
+<style>
+  :root { --frame:#0a1213; --panel:#0f2328; --panel2:#132d33; --line:rgba(111,214,238,.22); --line2:rgba(111,214,238,.55);
+          --cyan:#6fd6ee; --lime:#8dff62; --gold:#ffb21e; --orange:#ff7a1a; --text:#e2f1f3; --muted:#93b8be;
+          --mono:"Cascadia Mono", Consolas, ui-monospace, "DejaVu Sans Mono", monospace; --bar:46px; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; background:var(--frame); color:var(--text); font:13px/1.3 var(--mono); overflow:hidden;
+               user-select:none; -webkit-user-select:none; overscroll-behavior:none; }
+  #stage { position:fixed; left:0; right:0; top:0; bottom:var(--bar); overflow:hidden; background:
+           radial-gradient(ellipse at 50% 40%, #12303a 0%, #0a1213 70%); }
+  body.keys #stage { bottom:calc(var(--bar) + 40px); }
+  #vnc, #vnc > div { position:absolute !important; inset:0; overflow:hidden !important; background:transparent !important; display:block !important; }
+  #vnc canvas { position:absolute; left:0; top:0; margin:0 !important; transform-origin:0 0; image-rendering:auto;
+                box-shadow:0 0 0 1px var(--line2), 0 0 24px rgba(111,214,238,.18); }
+  body.sharp #vnc canvas { image-rendering:pixelated; }
+  #pad { position:absolute; inset:0; touch-action:none; z-index:3; }
+  /* the pointer: an arrow whose tip is the exact click spot, with a Lyoko target ring */
+  #cur { position:absolute; left:0; top:0; z-index:4; pointer-events:none; width:0; height:0; will-change:transform; }
+  #cur svg { position:absolute; left:-1px; top:-1px; width:22px; height:26px; filter:drop-shadow(0 0 3px rgba(111,214,238,.9)); }
+  #cur i { position:absolute; left:-9px; top:-9px; width:18px; height:18px; border:1.5px solid var(--lime); border-radius:50%;
+           opacity:0; transform:scale(.4); transition:opacity .25s, transform .25s; }
+  #cur.hit i { opacity:1; transform:scale(1); transition:none; }
+  #cur.hold i { opacity:1; transform:scale(1.25); border-color:var(--orange); }
+  #cur.r i { border-color:var(--gold); }
+  #touchdot { position:absolute; z-index:4; width:44px; height:44px; margin:-22px 0 0 -22px; border-radius:50%; pointer-events:none;
+              border:1.5px solid var(--cyan); background:rgba(111,214,238,.12); display:none; }
+  #msg { position:fixed; z-index:6; left:50%; top:40%; transform:translate(-50%,-50%); padding:10px 16px; background:var(--panel);
+         border:1px solid var(--line2); letter-spacing:.14em; text-transform:uppercase; color:var(--cyan); font-weight:600;
+         box-shadow:0 0 30px rgba(0,0,0,.6); text-align:center; max-width:86vw; }
+  #msg[hidden] { display:none; }
+  #hint { position:fixed; z-index:6; left:50%; top:12px; transform:translateX(-50%); padding:6px 12px; background:rgba(15,35,40,.92);
+          border:1px solid var(--line); color:var(--muted); font-size:11px; letter-spacing:.08em; max-width:94%; text-align:center;
+          transition:opacity .6s; pointer-events:none; }
+  #hint.off { opacity:0; }
+  #bar, #keyrow { position:fixed; left:0; right:0; z-index:5; display:flex; gap:4px; padding:4px 4px calc(4px + env(safe-area-inset-bottom));
+         background:linear-gradient(#132d33, #0f2328); border-top:1px solid var(--line2); }
+  #bar { bottom:0; height:var(--bar); align-items:stretch; }
+  #keyrow { bottom:var(--bar); height:40px; overflow-x:auto; display:none; border-top:1px solid var(--line); padding-bottom:4px; }
+  body.keys #keyrow { display:flex; }
+  button { font:600 11px/1 var(--mono); letter-spacing:.1em; text-transform:uppercase; color:var(--text);
+           background:#173a46; border:1px solid var(--line2); border-radius:3px; padding:0 10px; min-width:42px;
+           display:flex; align-items:center; justify-content:center; gap:6px; touch-action:manipulation; }
+  button:active, button.on { background:var(--cyan); color:#06181c; border-color:var(--cyan); }
+  button.mod.on { background:var(--gold); border-color:var(--gold); }
+  button svg { width:16px; height:16px; }
+  #mode { min-width:112px; }
+  #mode b { color:var(--lime); font-weight:700; }
+  #mode:active b { color:#06181c; }
+  #lb, #rb { min-width:50px; }
+  .grow { flex:1; }
+  #zoom { min-width:62px; color:var(--cyan); }
+  #keyrow button { flex:0 0 auto; min-width:46px; }
+  #ti { position:fixed; left:0; bottom:0; width:1px; height:1px; opacity:0; border:0; padding:0; font-size:16px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="vnc"></div>
+  <div id="touchdot"></div>
+  <div id="cur"><i></i><svg viewBox="0 0 22 26"><path d="M1 1 L1 20 L6 15.5 L9.6 24 L13 22.6 L9.5 14.4 L16 14.4 Z"
+       fill="#0a1213" stroke="#8dff62" stroke-width="1.6" stroke-linejoin="round"/></svg></div>
+  <div id="pad"></div>
+</div>
+<div id="hint">DRAG TO MOVE · TAP TO CLICK · PINCH TO ZOOM · 2 FINGERS TO SCROLL</div>
+<div id="msg">Connecting to the desktop…</div>
+<div id="keyrow">
+  <button data-k="Escape">ESC</button><button data-k="Tab">TAB</button>
+  <button class="mod" data-m="ctrl">CTRL</button><button class="mod" data-m="alt">ALT</button><button class="mod" data-m="super">SUPER</button>
+  <button data-k="ArrowLeft">←</button><button data-k="ArrowUp">↑</button><button data-k="ArrowDown">↓</button><button data-k="ArrowRight">→</button>
+  <button data-k="Delete">DEL</button><button data-k="Home">HOME</button><button data-k="End">END</button>
+</div>
+<div id="bar">
+  <button id="mode" type="button" title="Trackpad or touch">TRACKPAD</button>
+  <button id="lb" type="button" title="Left button (hold to drag)">L</button>
+  <button id="rb" type="button" title="Right button">R</button>
+  <span class="grow"></span>
+  <button id="kb" type="button" title="Keyboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="6" width="20" height="12" rx="1"/><path d="M6 10h1M10 10h1M14 10h1M18 10h1M7 14h10"/></svg></button>
+  <button id="zoom" type="button" title="Fit the whole desktop">FIT</button>
+  <button id="fs" type="button" title="Full screen" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+</div>
+<input id="ti" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="enter">
+
+<script type="module">
+import RFB from './core/rfb.js';
+import keysyms from './core/input/keysymdef.js';
+import KeyTable from './core/input/keysym.js';
+
+const $ = (id) => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+const stage = $('stage'), pad = $('pad'), cur = $('cur'), dot = $('touchdot');
+const buzz = (ms) => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) { } };
+
+/* ---------- connection ---------- */
+let rfb = null, canvas = null, retry = null;
+function msg(t) { $('msg').textContent = t || ''; $('msg').hidden = !t; }
+function connect() {
+  clearTimeout(retry);
+  $('vnc').textContent = '';
+  const url = `ws://${location.hostname}:${location.port}/websockify`;
+  rfb = new RFB($('vnc'), url, { credentials: { password: q.get('password') || '' } });
+  rfb.scaleViewport = false; rfb.clipViewport = false; rfb.resizeSession = false;
+  rfb.focusOnClick = false; rfb.showDotCursor = false; rfb.qualityLevel = 6; rfb.compressionLevel = 2;
+  canvas = $('vnc').querySelector('canvas');
+  rfb.addEventListener('connect', () => { msg(''); fbW = 0; tick(); });
+  rfb.addEventListener('disconnect', (e) => {
+    msg(e.detail.clean ? 'Desktop closed. Reconnecting…' : 'Lost the desktop. Reconnecting…');
+    retry = setTimeout(connect, 2000);
+  });
+  rfb.addEventListener('credentialsrequired', () => rfb.sendCredentials({ password: q.get('password') || '' }));
+  rfb.addEventListener('securityfailure', (e) => { msg('Desktop refused the password: ' + (e.detail.reason || '')); clearTimeout(retry); });
+}
+
+/* ---------- view: zoom and pan (the canvas stays at full resolution, CSS scales it) ---------- */
+let fbW = 0, fbH = 0, s = 1, tx = 0, ty = 0, fit = 1;
+let cx = 0, cy = 0;                 // pointer position in desktop pixels
+let mask = 0, held = 0;             // buttons down: from gestures, from the L/R keys
+const W = () => stage.clientWidth, H = () => stage.clientHeight;
+const maxS = () => Math.max(fit * 8, 3);
+function clampView() {
+  s = Math.min(maxS(), Math.max(fit, s));
+  const w = fbW * s, h = fbH * s;
+  tx = w <= W() ? (W() - w) / 2 : Math.min(0, Math.max(W() - w, tx));
+  ty = h <= H() ? (H() - h) / 2 : Math.min(0, Math.max(H() - h, ty));
+}
+function apply() {
+  if (canvas) canvas.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+  cur.style.transform = `translate(${tx + cx * s}px, ${ty + cy * s}px)`;
+  const z = Math.round(s / fit * 100);
+  $('zoom').textContent = z <= 101 ? 'FIT' : z + '%';
+  document.body.classList.toggle('sharp', s >= 2);
+}
+function refit(keepZoom) {
+  const z = keepZoom ? s / fit : 1;
+  fit = Math.min(W() / fbW, H() / fbH) || 1;
+  s = fit * z; clampView(); apply();
+}
+function tick() {  // pick up the desktop size once it arrives (and if it changes)
+  if (rfb && rfb._fbWidth && (rfb._fbWidth !== fbW || rfb._fbHeight !== fbH)) {
+    const first = !fbW;
+    fbW = rfb._fbWidth; fbH = rfb._fbHeight;
+    if (first) { cx = fbW / 2; cy = fbH / 2; }
+    refit(false); send();
+    if (first) autoSizeSoon();
+    try { parent.postMessage({ pepaDesk: 'size', w: fbW, h: fbH }, '*'); } catch (e) { }
+  }
+}
+setInterval(tick, 500);
+/* the desktop takes the shape of this screen (portrait, landscape, anything), about the size of a laptop screen */
+let sizeT = null;
+function autoSize() {
+  if (!rfb || !rfb._supportsSetDesktopSize || !fbW) return;
+  const w = W(), h = H() + (document.body.classList.contains('keys') ? 40 : 0);   // the key row does not count
+  if (w < 120 || h < 120) return;
+  const k = Math.min(3, Math.max(1.25, Math.sqrt(1050000 / (w * h))));
+  const rw = Math.min(4096, Math.round(w * k / 8) * 8), rh = Math.min(4096, Math.round(h * k / 8) * 8);
+  if (Math.abs(rw - fbW) < 16 && Math.abs(rh - fbH) < 16) return;
+  RFB.messages.setDesktopSize(rfb._sock, rw, rh, rfb._screenID, rfb._screenFlags);
+}
+const autoSizeSoon = () => { clearTimeout(sizeT); sizeT = setTimeout(autoSize, 700); };
+new ResizeObserver(() => { if (fbW) { refit(true); autoSizeSoon(); } }).observe(stage);
+function zoomAt(newS, px, py, baseS = s, baseTx = tx, baseTy = ty) {
+  const fx = (px - baseTx) / baseS, fy = (py - baseTy) / baseS;   // desktop point under the fingers stays put
+  s = Math.min(maxS(), Math.max(fit, newS));
+  tx = px - fx * s; ty = py - fy * s; clampView(); apply();
+}
+function follow() {  // keep the pointer on screen when zoomed in
+  const m = 48, sx = tx + cx * s, sy = ty + cy * s;
+  if (sx < m) tx += m - sx; else if (sx > W() - m) tx -= sx - (W() - m);
+  if (sy < m) ty += m - sy; else if (sy > H() - m) ty -= sy - (H() - m);
+  clampView();
+}
+
+/* ---------- mouse to the desktop ---------- */
+function send() {
+  cx = Math.max(0, Math.min(fbW - 1, cx)); cy = Math.max(0, Math.min(fbH - 1, cy));
+  if (rfb && fbW) rfb._sendMouse(Math.round(cx), Math.round(cy), mask | held);
+  apply();
+}
+function flash(cls) { cur.classList.remove('hit', 'r'); void cur.offsetWidth; cur.classList.add('hit'); if (cls) cur.classList.add(cls); setTimeout(() => cur.classList.remove('hit', 'r'), 260); }
+function click(button = 1) {     // 1 left, 4 right: press, then let go a moment later (some menus ignore an instant click)
+  mask = button; send();
+  setTimeout(() => { mask = 0; send(); }, 45);
+  flash(button === 4 ? 'r' : ''); buzz(button === 4 ? 18 : 8);
+}
+function wheel(down, steps = 1) {
+  const b = down ? 16 : 8;
+  for (let i = 0; i < steps; i++) { mask = b; send(); mask = 0; send(); }
+}
+const toDesk = (px, py) => [(px - tx) / s, (py - ty) / s];
+
+/* ---------- gestures ---------- */
+let mode = localStorage.getItem('pepaDeskMode') || 'trackpad';
+function setMode(m) {
+  mode = m; localStorage.setItem('pepaDeskMode', m);
+  $('mode').innerHTML = m === 'trackpad' ? '<b>◉</b> TRACKPAD' : '<b>☝</b> TOUCH';
+  $('hint').textContent = m === 'trackpad' ? 'DRAG TO MOVE · TAP TO CLICK · PINCH TO ZOOM · 2 FINGERS TO SCROLL'
+                                           : 'TAP TO CLICK · HOLD FOR RIGHT CLICK · PINCH TO ZOOM · 2 FINGERS TO SCROLL';
+  showHint();
+}
+let hintT = null;
+function showHint() { $('hint').classList.remove('off'); clearTimeout(hintT); hintT = setTimeout(() => $('hint').classList.add('off'), 3500); }
+
+const pts = new Map();          // active fingers on the pad
+let one = null;                 // one-finger state
+let two = null;                 // two-finger state
+let lastTap = { t: 0, x: 0, y: 0 };
+let longT = null;
+const rel = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+
+pad.addEventListener('pointerdown', (e) => {
+  pad.setPointerCapture(e.pointerId);
+  if (e.isPrimary) { pts.clear(); two = null; }   // first finger of a new touch: forget any finger whose lift we missed
+  const [x, y] = rel(e);
+  pts.set(e.pointerId, { x, y, x0: x, y0: y });
+  if (pts.size === 1) {
+    const now = performance.now();
+    one = { id: e.pointerId, x0: x, y0: y, lx: x, ly: y, t0: now, lt: now, moved: false, drag: false,
+            tapDrag: now - lastTap.t < 300 && Math.hypot(x - lastTap.x, y - lastTap.y) < 40 };
+    if (mode === 'touch') {
+      dot.style.display = 'block'; dot.style.left = x + 'px'; dot.style.top = y + 'px';
+      [cx, cy] = toDesk(x, y); send();
+      longT = setTimeout(() => { if (one && !one.moved) { one.done = true; click(4); } }, 550);
+    }
+  } else if (pts.size === 2) {
+    clearTimeout(longT);
+    if (one && one.drag) { mask = 0; send(); cur.classList.remove('hold'); }
+    one = null; dot.style.display = 'none';
+    const [a, b] = [...pts.values()];
+    two = { d0: Math.hypot(a.x - b.x, a.y - b.y), m0: [(a.x + b.x) / 2, (a.y + b.y) / 2], s0: s, tx0: tx, ty0: ty,
+            t0: performance.now(), kind: null, acc: 0, lastMy: (a.y + b.y) / 2 };
+  }
+});
+
+pad.addEventListener('pointermove', (e) => {
+  const p = pts.get(e.pointerId); if (!p) return;
+  const [x, y] = rel(e); p.x = x; p.y = y;
+  if (two && pts.size >= 2) {
+    const [a, b] = [...pts.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    if (!two.kind) {
+      const dd = Math.abs(d - two.d0), dm = Math.hypot(mx - two.m0[0], my - two.m0[1]);
+      if (dd > 14 || dm > 14) two.kind = dd > dm * 0.6 ? 'pinch' : 'scroll';
+    }
+    if (two.kind === 'pinch') {
+      zoomAt(two.s0 * d / two.d0, mx, my, two.s0, two.tx0 + (mx - two.m0[0]), two.ty0 + (my - two.m0[1]));
+    } else if (two.kind === 'scroll') {
+      two.acc += my - two.lastMy; two.lastMy = my;
+      if (mode === 'touch') { [cx, cy] = toDesk(mx, my); send(); }
+      while (Math.abs(two.acc) >= 34) { const up = two.acc > 0; wheel(!up); two.acc += up ? -34 : 34; }
+    }
+    return;
+  }
+  if (!one || e.pointerId !== one.id) return;
+  const dx = x - one.lx, dy = y - one.ly, now = performance.now();
+  if (!one.moved && Math.hypot(x - one.x0, y - one.y0) > 7) {
+    one.moved = true; clearTimeout(longT);
+    if ((mode === 'trackpad' && one.tapDrag) || mode === 'touch') { one.drag = true; mask = 1; send(); cur.classList.add('hold'); }
+  }
+  if (one.moved) {
+    if (mode === 'trackpad') {
+      const v = Math.hypot(dx, dy) / Math.max(1, now - one.lt);          // px per ms
+      const k = (1.1 + Math.min(2.2, v * 1.5)) / s;                     // faster swipes go further; zoomed in = finer
+      cx += dx * k; cy += dy * k; send(); follow(); apply();
+    } else {
+      dot.style.left = x + 'px'; dot.style.top = y + 'px';
+      [cx, cy] = toDesk(x, y); send();
+    }
+  }
+  one.lx = x; one.ly = y; one.lt = now;
+});
+
+function up(e) {
+  const p = pts.get(e.pointerId); if (!p) return;
+  pts.delete(e.pointerId);
+  if (two) {
+    if (pts.size === 0) {
+      if (!two.kind && performance.now() - two.t0 < 300) click(4);     // two-finger tap = right click
+      if (two.kind === 'pinch' && mode === 'trackpad') {                // pointer left behind off screen: bring it to the middle
+        const sx = tx + cx * s, sy = ty + cy * s;
+        if (sx < 0 || sy < 0 || sx > W() || sy > H()) { [cx, cy] = toDesk(W() / 2, H() / 2); send(); }
+      }
+      two = null;
+    }
+    return;
+  }
+  if (!one || e.pointerId !== one.id) return;
+  clearTimeout(longT); dot.style.display = 'none';
+  if (one.drag) { mask = 0; send(); cur.classList.remove('hold'); }
+  else if (!one.moved && !one.done && performance.now() - one.t0 < 400) {
+    click(1);
+    lastTap = { t: performance.now(), x: one.x0, y: one.y0 };
+  }
+  one = null;
+}
+pad.addEventListener('pointerup', up);
+pad.addEventListener('pointercancel', up);
+pad.addEventListener('wheel', (e) => { e.preventDefault(); if (e.ctrlKey) zoomAt(s * (e.deltaY < 0 ? 1.15 : 1 / 1.15), ...rel(e)); else wheel(e.deltaY > 0); }, { passive: false });
+pad.addEventListener('contextmenu', (e) => e.preventDefault());
+
+/* ---------- bar ---------- */
+$('mode').onclick = () => setMode(mode === 'trackpad' ? 'touch' : 'trackpad');
+/* full screen belongs to Pepa's page (the frame around this viewer): ask it, and show the state it reports back */
+const FS_OFF = $('fs').innerHTML;
+const FS_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+if (parent !== window) $('fs').hidden = false;
+$('fs').onclick = () => parent.postMessage({ pepaDesk: 'full' }, '*');
+addEventListener('message', (e) => {
+  if (e.source === parent && e.data && e.data.pepaDesk === 'fullState') { $('fs').innerHTML = e.data.on ? FS_ON : FS_OFF; $('fs').classList.toggle('on', e.data.on); }
+});
+$('zoom').onclick =() => { s = fit; clampView(); apply(); };
+function holdKey(btn, b) {
+  btn.addEventListener('pointerdown', (e) => { e.preventDefault(); held |= b; send(); btn.classList.add('on'); cur.classList.add('hold'); buzz(8); });
+  const rel = () => { if (!(held & b)) return; held &= ~b; send(); btn.classList.remove('on'); cur.classList.remove('hold'); flash(b === 4 ? 'r' : ''); };
+  btn.addEventListener('pointerup', rel); btn.addEventListener('pointercancel', rel); btn.addEventListener('pointerleave', rel);
+}
+holdKey($('lb'), 1); holdKey($('rb'), 4);
+
+/* ---------- keyboard ---------- */
+const ti = $('ti'), SENT = ' ';
+let last = SENT;
+const mods = { ctrl: false, alt: false, super: false };
+const MODSYM = { ctrl: KeyTable.XK_Control_L, alt: KeyTable.XK_Alt_L, super: KeyTable.XK_Super_L };
+const NAMED = { Enter: KeyTable.XK_Return, Tab: KeyTable.XK_Tab, Escape: KeyTable.XK_Escape, Backspace: KeyTable.XK_BackSpace,
+  Delete: KeyTable.XK_Delete, Home: KeyTable.XK_Home, End: KeyTable.XK_End, ArrowLeft: KeyTable.XK_Left, ArrowUp: KeyTable.XK_Up,
+  ArrowRight: KeyTable.XK_Right, ArrowDown: KeyTable.XK_Down, PageUp: KeyTable.XK_Prior, PageDown: KeyTable.XK_Next };
+function key(sym) {
+  if (!rfb || !sym) return;
+  const on = Object.keys(mods).filter((m) => mods[m]);
+  on.forEach((m) => rfb.sendKey(MODSYM[m], null, true));
+  rfb.sendKey(sym, null);
+  on.reverse().forEach((m) => rfb.sendKey(MODSYM[m], null, false));
+  if (on.length) { Object.keys(mods).forEach((m) => mods[m] = false); document.querySelectorAll('#keyrow .mod').forEach((b) => b.classList.remove('on')); }
+}
+function typeText(t) { for (const ch of t) key(ch === '\n' ? KeyTable.XK_Return : keysyms.lookup(ch.codePointAt(0))); }
+function resetInput() { ti.value = SENT; last = SENT; }
+ti.addEventListener('input', () => {   // diff what the phone keyboard did (works with word suggestions too)
+  let v = ti.value;
+  if (!v.startsWith(SENT)) { if (v.length < last.length) key(KeyTable.XK_BackSpace); else typeText(v); resetInput(); return; }
+  let p = 0; while (p < v.length && p < last.length && v[p] === last[p]) p++;
+  for (let i = p; i < last.length; i++) key(KeyTable.XK_BackSpace);
+  typeText(v.slice(p));
+  last = v;
+  if (v.length > 60) resetInput();
+});
+ti.addEventListener('keydown', (e) => {
+  if (NAMED[e.key] && e.key !== 'Backspace') { e.preventDefault(); key(NAMED[e.key]); if (e.key === 'Enter') resetInput(); }
+});
+ti.addEventListener('blur', () => { document.body.classList.remove('keys'); $('kb').classList.remove('on'); });
+$('kb').addEventListener('pointerdown', (e) => e.preventDefault());
+$('kb').onclick = () => {
+  if (document.activeElement === ti) { ti.blur(); return; }
+  resetInput(); ti.focus(); document.body.classList.add('keys'); $('kb').classList.add('on');
+};
+document.querySelectorAll('#keyrow button').forEach((b) => {
+  b.addEventListener('pointerdown', (e) => e.preventDefault());    // keep the phone keyboard open
+  b.onclick = () => {
+    if (b.dataset.m) { mods[b.dataset.m] = !mods[b.dataset.m]; b.classList.toggle('on', mods[b.dataset.m]); return; }
+    key(NAMED[b.dataset.k]); buzz(6);
+  };
+});
+
+window.pepaDesk = { log: [], get rfb() { return rfb; }, get c() { return [cx, cy, mask, held]; }, click, moveTo(x, y) { cx = x; cy = y; send(); },  get pts() { return [...pts.keys()]; }, get s() { return s; }, get fit() { return fit; }, get two() { return two && two.kind; } };
+['pointerdown','pointerup','pointercancel','lostpointercapture'].forEach((t) => pad.addEventListener(t, (e) => { const L = window.pepaDesk.log; L.push(t + ':' + e.pointerId + ':' + e.pointerType); if (L.length > 40) L.shift(); }));
+setMode(mode);
+connect();
+</script>
+</body>
+</html>

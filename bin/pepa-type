@@ -1,0 +1,7 @@
+#!/bin/bash
+# pepa-type "any text": types it into the box that has focus on the phone (Sinhala, emoji, symbols: all fine).
+# Tap the box first. It goes through the Agent Pepa app's clipboard helper, then pastes.
+[ -z "$1" ] && { echo 'pepa-type "text"  (tap the text box first)'; exit 1; }
+B=$(printf '%s' "$*" | base64 -w0)
+out=$(rish -c "am broadcast -n app.agentpepa/.CmdReceiver -a app.agentpepa.TYPE --es b64 $B" 2>&1)
+case "$out" in *result=1*) rish -c "input keyevent 279" && echo typed ;; *) echo "the Agent Pepa app didn't answer: $out"; exit 1 ;; esac

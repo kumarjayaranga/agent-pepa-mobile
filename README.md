@@ -4,6 +4,14 @@
 
 > Unofficial fan-inspired project. The control room's look (X.A.N.A. alerts, Sector 5, Lyoko keys) is a tribute to the animated series *Code Lyoko*. This project is not affiliated with or endorsed by the owners of Code Lyoko.
 
+## Screenshots
+
+| Control Room chat | Working on a task | Shut down |
+|---|---|---|
+| <img src="docs/screenshots/control-room-chat.png" width="260" alt="Agent Pepa Mobile Control Room chat on an Android phone, Code Lyoko style"> | <img src="docs/screenshots/control-room-working.png" width="260" alt="Android AI agent working on a task with live timer and STOP key"> | <img src="docs/screenshots/shut-down.png" width="260" alt="Agent Pepa shut down screen with START button"> |
+
+The Control Room at phone size (412 x 915), shown with demo data.
+
 ## What it does
 
 - **Phone control without screenshots.** An Android accessibility service ("fast eyes and hands") reads the screen as a numbered list of buttons, boxes and text, so the agent knows where everything is. A look takes about 0.6 s on a budget phone; a tap or typed line 1 to 2 s.
